@@ -1,10 +1,12 @@
 <div align="center">
 
-# 🏛️ Temple Run CV
+#  Temple Run CV
 
 ### Ancient Ruins. Real-Time Body Tracking.
 
 A 3D endless runner game set across sunlit Indian jungle temple ruins, controlled live with your **webcam** using **33-point MediaPipe BlazePose** tracking — plus Wi-Fi Phone Remote, IP Webcam, Video Test, and keyboard/touch fallbacks.
+<img width="1912" height="986" alt="Screenshot 2027-01-01 212131" src="https://github.com/user-attachments/assets/019d8b3f-acb4-444f-8110-9cd3c2db8b30" />
+
 
 **Three.js** • **React + TypeScript** • **MediaPipe BlazePose** • **OpenCV** • **Vite** • **Web Audio API**
 
