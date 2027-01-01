@@ -98,6 +98,7 @@ export function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [poseDebug, setPoseDebug] = useState<PoseDebugSnapshot>(INITIAL_DEBUG);
   const [cameraActive, setCameraActive] = useState(false);
+  const [pyCamActive, setPyCamActive] = useState(false);
   const [phoneLinked, setPhoneLinked] = useState(false);
   const [cameras, setCameras] = useState<CameraDeviceOption[]>([]);
   const [showBridge, setShowBridge] = useState(false);
@@ -211,20 +212,45 @@ export function App() {
     });
     trackerRef.current = tracker;
 
-    // Auto-start webcam immediately if camera permission is already granted!
-    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
-      navigator.permissions
-        .query({ name: 'camera' as PermissionName })
-        .then((perm) => {
-          if (perm.state === 'granted' && trackerRef.current === tracker) {
-            setCameraActive(true);
-            void tracker.start().then((ok) => {
-              if (!ok) setCameraActive(false);
-            });
-          }
-        })
-        .catch(() => {});
-    }
+    // 1. Prefer live local Python OpenCV + MediaPipe 33-point server if running (works in ALL browsers/webviews!)
+    fetch('/api/pycam/state')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((st: { ok?: boolean } | null) => {
+        if (st?.ok && trackerRef.current === tracker) {
+          setPyCamActive(true);
+          setCameraActive(true);
+          return;
+        }
+        // 2. Otherwise fall back to native browser webcam if permission is already granted!
+        if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+          navigator.permissions
+            .query({ name: 'camera' as PermissionName })
+            .then((perm) => {
+              if (perm.state === 'granted' && trackerRef.current === tracker) {
+                setCameraActive(true);
+                void tracker.start().then((ok) => {
+                  if (!ok) setCameraActive(false);
+                });
+              }
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {
+        if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+          navigator.permissions
+            .query({ name: 'camera' as PermissionName })
+            .then((perm) => {
+              if (perm.state === 'granted' && trackerRef.current === tracker) {
+                setCameraActive(true);
+                void tracker.start().then((ok) => {
+                  if (!ok) setCameraActive(false);
+                });
+              }
+            })
+            .catch(() => {});
+        }
+      });
 
     return () => {
       tracker.dispose();
@@ -234,7 +260,76 @@ export function App() {
     };
   }, [handleJogEnergy, handlePoseAction, handlePoseLane, isPhoneRemoteMode, updateSave]);
 
-  // Listen to Wi-Fi Phone Remote SSE events (zero Link to Windows needed!)
+  // Poll live Python OpenCV + MediaPipe 33-point telemetry while active!
+  useEffect(() => {
+    if (!pyCamActive || isPhoneRemoteMode) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const r = await fetch('/api/pycam/state');
+        if (!r.ok || !alive) return;
+        const st = await r.json() as {
+          ok: boolean;
+          camName: string;
+          error: string | null;
+          fps: number;
+          personDetected: boolean;
+          calibrated: boolean;
+          calibrating: boolean;
+          calibrationProgress: number;
+          lane: Lane;
+          isJumping: boolean;
+          isCrouching: boolean;
+          leftArmRaised: boolean;
+          rightArmRaised: boolean;
+          bothHandsUp: boolean;
+          jogEnergy: number;
+          lastAction: PoseActionType | null;
+        };
+        if (!alive) return;
+        if (!st.ok) {
+          setPyCamActive(false);
+          return;
+        }
+        engineRef.current?.setJogEnergy(st.jogEnergy);
+        setPoseDebug({
+          status: st.calibrating ? 'calibrating' : st.personDetected ? 'ready' : 'no_person',
+          trackingMode: 'pose_ai',
+          inputSource: 'webcam',
+          activeCameraLabel: `OpenCV · ${st.camName}`,
+          errorMessage: st.error,
+          confidence: st.personDetected ? 0.95 : 0,
+          fps: st.fps,
+          calibrated: st.calibrated,
+          calibrationProgress: st.calibrationProgress,
+          lastAction: st.lastAction,
+          lastActionAt: st.lastAction ? performance.now() : 0,
+          laneEstimate: st.lane,
+          isCrouching: st.isCrouching,
+          isJumping: st.isJumping,
+          leftArmRaised: st.leftArmRaised,
+          rightArmRaised: st.rightArmRaised,
+          bothHandsUp: st.bothHandsUp,
+          jogEnergy: st.jogEnergy,
+          hipOffsetX: 0,
+          bodyDeltaY: 0,
+        });
+        if (hudPhaseRef.current === 'calibrating' && st.calibrated && !st.calibrating) {
+          engineRef.current?.startNewRun(true);
+        }
+      } catch {
+        // Keep polling softly
+      }
+    };
+    void poll();
+    const id = window.setInterval(() => void poll(), 180);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [pyCamActive, isPhoneRemoteMode]);
+
+  // Listen to Wi-Fi Phone Remote & Python Pose AI SSE events
   useEffect(() => {
     if (isPhoneRemoteMode) return;
     let es: EventSource | null = null;
@@ -242,10 +337,18 @@ export function App() {
       es = new EventSource('/api/events');
       es.addEventListener('action', (ev) => {
         try {
-          const data = JSON.parse((ev as MessageEvent).data) as { action?: string };
-          setPhoneLinked(true);
+          const data = JSON.parse((ev as MessageEvent).data) as {
+            action?: string;
+            jogEnergy?: number;
+            source?: string;
+          };
+          if (data.source !== 'pycam') setPhoneLinked(true);
           const engine = engineRef.current;
-          if (!engine || !data.action) return;
+          if (!engine) return;
+          if (typeof data.jogEnergy === 'number') {
+            engine.setJogEnergy(data.jogEnergy);
+          }
+          if (!data.action) return;
           audioRef.current.unlock();
           if (data.action === 'PAUSE') {
             engine.togglePause();
@@ -286,7 +389,14 @@ export function App() {
       mirror: save.settings.mirrorCamera,
       showSkeleton: save.settings.showSkeleton,
     });
-  }, [save]);
+    if (pyCamActive) {
+      fetch('/api/pycam/set_sensitivity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: save.settings.sensitivity }),
+      }).catch(() => {});
+    }
+  }, [save, pyCamActive]);
 
   // Keyboard & touch swipe fallback controls
   useEffect(() => {
@@ -398,13 +508,34 @@ export function App() {
     const engine = engineRef.current;
     if (!tracker || !engine) return;
 
+    // Prefer live Python OpenCV Pose AI server if active!
+    if (pyCamActive) {
+      engine.setPhase('calibrating');
+      fetch('/api/pycam/calibrate', { method: 'POST' }).catch(() => {});
+      return;
+    }
+    try {
+      const r = await fetch('/api/pycam/state');
+      if (r.ok) {
+        const st = await r.json() as { ok?: boolean };
+        if (st.ok) {
+          setPyCamActive(true);
+          setCameraActive(true);
+          engine.setPhase('calibrating');
+          fetch('/api/pycam/calibrate', { method: 'POST' }).catch(() => {});
+          return;
+        }
+      }
+    } catch {
+      // Fall back to browser getUserMedia
+    }
+
     setCameraActive(true);
     if (!tracker.isRunning()) {
       engine.setPhase('calibrating');
       const ok = await tracker.start();
       if (!ok) {
         setCameraActive(false);
-        // Stay on title or start gracefully while showing exact webcam error in PiP
         engine.startNewRun(true);
         return;
       }
@@ -415,7 +546,7 @@ export function App() {
       engine.setPhase('calibrating');
       tracker.startCalibration();
     }
-  }, []);
+  }, [pyCamActive]);
 
   const handlePlayKeyboard = useCallback(() => {
     audioRef.current.unlock();
@@ -429,6 +560,19 @@ export function App() {
       tracker.stop();
       setCameraActive(false);
     } else {
+      try {
+        const r = await fetch('/api/pycam/state');
+        if (r.ok) {
+          const st = (await r.json()) as { ok?: boolean };
+          if (st.ok) {
+            setPyCamActive(true);
+            setCameraActive(true);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to browser getUserMedia
+      }
       setCameraActive(true);
       const ok = await tracker.start();
       if (!ok) setCameraActive(false);
@@ -466,13 +610,17 @@ export function App() {
   }, []);
 
   const handleRecalibrate = useCallback(() => {
+    if (pyCamActive) {
+      fetch('/api/pycam/calibrate', { method: 'POST' }).catch(() => {});
+      return;
+    }
     const tracker = trackerRef.current;
     if (tracker && tracker.isRunning()) {
       tracker.startCalibration();
     } else {
       void handleToggleCamera();
     }
-  }, [handleToggleCamera]);
+  }, [handleToggleCamera, pyCamActive]);
 
   const handleSaveMe = useCallback(() => {
     const engine = engineRef.current;
@@ -619,14 +767,37 @@ export function App() {
         showSkeleton={save.settings.showSkeleton}
         cameraActive={cameraActive}
         phoneLinked={phoneLinked}
-        onToggleSkeleton={() =>
-          handleSettingsChange({ showSkeleton: !save.settings.showSkeleton })
-        }
-        onToggleLandmarkIds={(show) =>
-          trackerRef.current?.updateOptions({ showLandmarkIds: show })
-        }
+        pyCamStreamUrl={pyCamActive ? '/api/pycam/stream' : null}
+        onToggleSkeleton={() => {
+          const next = !save.settings.showSkeleton;
+          handleSettingsChange({ showSkeleton: next });
+          if (pyCamActive) {
+            fetch('/api/pycam/toggle_skeleton', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ show: next }),
+            }).catch(() => {});
+          }
+        }}
+        onToggleLandmarkIds={(show) => {
+          trackerRef.current?.updateOptions({ showLandmarkIds: show });
+          if (pyCamActive) {
+            fetch('/api/pycam/toggle_ids', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ show }),
+            }).catch(() => {});
+          }
+        }}
         onCalibrate={handleRecalibrate}
-        onToggleCamera={() => void handleToggleCamera()}
+        onToggleCamera={() => {
+          if (pyCamActive) {
+            setPyCamActive(false);
+            setCameraActive(false);
+          } else {
+            void handleToggleCamera();
+          }
+        }}
         onOpenAlternatives={() => setShowBridge(true)}
         onBindElements={handleBindCameraElements}
       />

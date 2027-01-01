@@ -122,6 +122,51 @@ function phoneRelayPlugin(): Plugin {
           return;
         }
 
+        // 5. Proxy local Python OpenCV + MediaPipe 33-point live pose server (127.0.0.1:8765)
+        if (urlObj.pathname.startsWith('/api/pycam/')) {
+          const subPath = urlObj.pathname.slice('/api/pycam'.length) + urlObj.search;
+          const headers: Record<string, string> = {};
+          if (req.method === 'POST' && req.headers['content-type']) {
+            headers['content-type'] = String(req.headers['content-type']);
+          }
+          if (req.method === 'POST' && req.headers['content-length']) {
+            headers['content-length'] = String(req.headers['content-length']);
+          }
+          const proxyReq = http.request(
+            {
+              hostname: '127.0.0.1',
+              port: 8765,
+              path: subPath,
+              method: req.method,
+              headers,
+            },
+            (proxyRes) => {
+              res.writeHead(proxyRes.statusCode ?? 200, {
+                'Content-Type': proxyRes.headers['content-type'] ?? 'application/octet-stream',
+                'Cache-Control': 'no-cache, no-store',
+                'Access-Control-Allow-Origin': '*',
+              });
+              proxyRes.pipe(res);
+            },
+          );
+          proxyReq.on('error', (err) => {
+            if (!res.headersSent) {
+              res.statusCode = 502;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+          });
+          res.on('close', () => {
+            if (!res.writableEnded) proxyReq.destroy();
+          });
+          if (req.method === 'POST' || req.method === 'PUT') {
+            req.pipe(proxyReq);
+          } else {
+            proxyReq.end();
+          }
+          return;
+        }
+
         // 4. Local-LAN CORS proxy for Android IP Webcam MJPEG streams
         if (urlObj.pathname === '/api/ipcam') {
           const target = urlObj.searchParams.get('url');
@@ -149,7 +194,9 @@ function phoneRelayPlugin(): Plugin {
               if (!res.headersSent) res.statusCode = 502;
               res.end('Unable to reach IP camera on LAN');
             });
-            req.on('close', () => proxyReq.destroy());
+            res.on('close', () => {
+            if (!res.writableEnded) proxyReq.destroy();
+          });
           } catch {
             res.statusCode = 400;
             res.end('Invalid IP camera URL');

@@ -26,6 +26,13 @@ npm install
 npm run dev
 ```
 
+### Live OpenCV + MediaPipe 33-Point Pose Bridge (Recommended on Windows)
+If your browser or IDE webview blocks hardware webcam frames, run the included Python OpenCV + MediaPipe server alongside Vite (or double-click `scripts/start_with_camera.bat`):
+```bash
+python -u scripts/pose_camera_server.py
+```
+The web app automatically detects `/api/pycam/state`, streams the live annotated 33-point BlazePose MJPEG feed (magenta bounding box, white skeleton, red joints, green landmark IDs, blue Center-of-Mass dot), supports live recalibration (`C` or Crosshair button), and drives the 3D runner in real time.
+
 Open `http://localhost:5173/` and choose **PLAY WITH CAMERA** (grant webcam permission) or **PLAY WITH KEYBOARD / TOUCH**.
 
 ## Build

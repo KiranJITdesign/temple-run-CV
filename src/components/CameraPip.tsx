@@ -24,6 +24,7 @@ interface CameraPipProps {
   onBindElements: (video: HTMLVideoElement | null, canvas: HTMLCanvasElement | null) => void;
   cameraActive: boolean;
   phoneLinked: boolean;
+  pyCamStreamUrl: string | null;
 }
 
 const ACTION_LABELS: Record<string, string> = {
@@ -50,6 +51,7 @@ export const CameraPip: React.FC<CameraPipProps> = ({
   onBindElements,
   cameraActive,
   phoneLinked,
+  pyCamStreamUrl,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -175,16 +177,26 @@ export const CameraPip: React.FC<CameraPipProps> = ({
       )}
 
       <div className="cam-stage">
-        <video
-          ref={videoRef}
-          className={`cam-video ${mirror ? 'mirrored' : ''}`}
-          muted
-          playsInline
-          autoPlay
-        />
-        <canvas ref={canvasRef} width={480} height={360} className="cam-overlay" />
+        {pyCamStreamUrl ? (
+          <img
+            src={pyCamStreamUrl}
+            alt="Live OpenCV MediaPipe 33-point webcam stream"
+            className="cam-video"
+          />
+        ) : (
+          <>
+            <video
+              ref={videoRef}
+              className={`cam-video ${mirror ? 'mirrored' : ''}`}
+              muted
+              playsInline
+              autoPlay
+            />
+            <canvas ref={canvasRef} width={480} height={360} className="cam-overlay" />
+          </>
+        )}
 
-        {debug.status === 'error' ? (
+        {!pyCamStreamUrl && debug.status === 'error' ? (
           <div className="cam-fallback cam-error">
             <CameraOff size={20} />
             <span>{debug.errorMessage ?? 'Camera unavailable.'}</span>
