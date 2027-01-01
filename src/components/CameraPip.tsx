@@ -1,5 +1,15 @@
-import React, { useEffect, useRef } from 'react';
-import { Camera, CameraOff, Crosshair, Eye, EyeOff, Smartphone } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  CameraOff,
+  Crosshair,
+  Eye,
+  EyeOff,
+  Hash,
+  Maximize2,
+  Minimize2,
+  Smartphone,
+} from 'lucide-react';
 import type { PoseDebugSnapshot } from '../types/game';
 
 interface CameraPipProps {
@@ -7,6 +17,7 @@ interface CameraPipProps {
   mirror: boolean;
   showSkeleton: boolean;
   onToggleSkeleton: () => void;
+  onToggleLandmarkIds?: (show: boolean) => void;
   onCalibrate: () => void;
   onToggleCamera: () => void;
   onOpenAlternatives: () => void;
@@ -32,6 +43,7 @@ export const CameraPip: React.FC<CameraPipProps> = ({
   mirror,
   showSkeleton,
   onToggleSkeleton,
+  onToggleLandmarkIds,
   onCalibrate,
   onToggleCamera,
   onOpenAlternatives,
@@ -41,6 +53,8 @@ export const CameraPip: React.FC<CameraPipProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [showIds, setShowIds] = useState(true);
 
   useEffect(() => {
     onBindElements(videoRef.current, canvasRef.current);
@@ -79,7 +93,10 @@ export const CameraPip: React.FC<CameraPipProps> = ({
                 : 'CAMERA READY';
 
   return (
-    <div className="cam-pip" aria-label="Webcam body tracking monitor">
+    <div
+      className={`cam-pip ${expanded ? 'expanded' : ''}`}
+      aria-label="Webcam body tracking monitor"
+    >
       <div className="cam-pip-header">
         <div className="cam-pip-status">
           <span className="status-dot" style={{ backgroundColor: statusColor }} />
@@ -95,6 +112,26 @@ export const CameraPip: React.FC<CameraPipProps> = ({
                 title="Recalibrate standing baseline (C)"
               >
                 <Crosshair size={13} />
+              </button>
+              <button
+                type="button"
+                className="icon-chip"
+                onClick={() => {
+                  const next = !showIds;
+                  setShowIds(next);
+                  onToggleLandmarkIds?.(next);
+                }}
+                title={showIds ? 'Hide landmark IDs (0-32)' : 'Show landmark IDs (0-32)'}
+              >
+                <Hash size={13} />
+              </button>
+              <button
+                type="button"
+                className="icon-chip"
+                onClick={() => setExpanded((v) => !v)}
+                title={expanded ? 'Compact camera view' : 'Expand full 33-point pose view'}
+              >
+                {expanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
               </button>
               <button
                 type="button"
@@ -145,7 +182,7 @@ export const CameraPip: React.FC<CameraPipProps> = ({
           playsInline
           autoPlay
         />
-        <canvas ref={canvasRef} width={320} height={240} className="cam-overlay" />
+        <canvas ref={canvasRef} width={480} height={360} className="cam-overlay" />
 
         {debug.status === 'error' ? (
           <div className="cam-fallback cam-error">

@@ -11,7 +11,7 @@ import type {
 
 const VIRTUAL_CAM_REGEX = /link to windows|phone link|v2025|virtual|obs|iriun|droidcam|manycam|snap camera|camo/i;
 
-// MediaPipe Pose landmark indices
+// Full 33-point MediaPipe BlazePose landmark indices (matching reference visualization!)
 const LM = {
   NOSE: 0,
   LEFT_EAR: 7,
@@ -22,28 +22,62 @@ const LM = {
   RIGHT_ELBOW: 14,
   LEFT_WRIST: 15,
   RIGHT_WRIST: 16,
+  LEFT_PINKY: 17,
+  RIGHT_PINKY: 18,
+  LEFT_INDEX: 19,
+  RIGHT_INDEX: 20,
+  LEFT_THUMB: 21,
+  RIGHT_THUMB: 22,
   LEFT_HIP: 23,
   RIGHT_HIP: 24,
   LEFT_KNEE: 25,
   RIGHT_KNEE: 26,
   LEFT_ANKLE: 27,
   RIGHT_ANKLE: 28,
+  LEFT_HEEL: 29,
+  RIGHT_HEEL: 30,
+  LEFT_FOOT_INDEX: 31,
+  RIGHT_FOOT_INDEX: 32,
 } as const;
 
 const SKELETON_CONNECTIONS: Array<[number, number]> = [
+  // Torso
   [LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER],
   [LM.LEFT_SHOULDER, LM.LEFT_HIP],
   [LM.RIGHT_SHOULDER, LM.RIGHT_HIP],
   [LM.LEFT_HIP, LM.RIGHT_HIP],
+  // Left arm & hand
   [LM.LEFT_SHOULDER, LM.LEFT_ELBOW],
   [LM.LEFT_ELBOW, LM.LEFT_WRIST],
+  [LM.LEFT_WRIST, LM.LEFT_PINKY],
+  [LM.LEFT_WRIST, LM.LEFT_INDEX],
+  [LM.LEFT_WRIST, LM.LEFT_THUMB],
+  [LM.LEFT_PINKY, LM.LEFT_INDEX],
+  // Right arm & hand
   [LM.RIGHT_SHOULDER, LM.RIGHT_ELBOW],
   [LM.RIGHT_ELBOW, LM.RIGHT_WRIST],
+  [LM.RIGHT_WRIST, LM.RIGHT_PINKY],
+  [LM.RIGHT_WRIST, LM.RIGHT_INDEX],
+  [LM.RIGHT_WRIST, LM.RIGHT_THUMB],
+  [LM.RIGHT_PINKY, LM.RIGHT_INDEX],
+  // Left leg & foot triangle
   [LM.LEFT_HIP, LM.LEFT_KNEE],
   [LM.LEFT_KNEE, LM.LEFT_ANKLE],
+  [LM.LEFT_ANKLE, LM.LEFT_HEEL],
+  [LM.LEFT_ANKLE, LM.LEFT_FOOT_INDEX],
+  [LM.LEFT_HEEL, LM.LEFT_FOOT_INDEX],
+  // Right leg & foot triangle
   [LM.RIGHT_HIP, LM.RIGHT_KNEE],
   [LM.RIGHT_KNEE, LM.RIGHT_ANKLE],
+  [LM.RIGHT_ANKLE, LM.RIGHT_HEEL],
+  [LM.RIGHT_ANKLE, LM.RIGHT_FOOT_INDEX],
+  [LM.RIGHT_HEEL, LM.RIGHT_FOOT_INDEX],
 ];
+
+// Key joints labeled with green index numbers when IDs are visible (clean & crisp!)
+const LABELED_INDICES = new Set<number>([
+  0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+]);
 
 interface CalibrationBaseline {
   centerX: number;
@@ -57,6 +91,7 @@ export interface PoseTrackerOptions {
   handsUpJump: boolean;
   mirror: boolean;
   showSkeleton: boolean;
+  showLandmarkIds?: boolean;
   onAction: (action: PoseActionType) => void;
   onLaneChange: (lane: Lane) => void;
   onJogEnergy: (energy: number) => void;
@@ -1081,8 +1116,15 @@ export class PoseTracker {
       this.fireAction('TURN_RIGHT', now);
     }
 
-    // Jog-in-place energy detector (vertical shoulder oscillation over last 1.2s)
-    this.bobHistory.push({ t: now, y: rawShoulderY });
+    // Jog-in-place energy detector: shoulder bob + alternating knee/ankle lift stride (full-body & upper-body!)
+    const lk = lm[LM.LEFT_KNEE];
+    const rk = lm[LM.RIGHT_KNEE];
+    const kneesVisible = (lk.visibility ?? 0) > 0.35 && (rk.visibility ?? 0) > 0.35;
+    const strideSignal = kneesVisible
+      ? rawShoulderY * 0.55 + Math.abs(lk.y - rk.y) * 0.85
+      : rawShoulderY;
+
+    this.bobHistory.push({ t: now, y: strideSignal });
     while (this.bobHistory.length > 0 && now - this.bobHistory[0].t > 1200) {
       this.bobHistory.shift();
     }
@@ -1092,8 +1134,8 @@ export class PoseTracker {
         totalTravel += Math.abs(this.bobHistory[i].y - this.bobHistory[i - 1].y);
       }
       const normalizedTravel = totalTravel / (scaleY * 1.1);
-      const rawEnergy = Math.max(0, Math.min(1, (normalizedTravel - 0.16) * 1.6 * sens));
-      this.jogEnergy = this.jogEnergy * 0.78 + rawEnergy * 0.22;
+      const rawEnergy = Math.max(0, Math.min(1, (normalizedTravel - 0.16) * 1.65 * sens));
+      this.jogEnergy = this.jogEnergy * 0.76 + rawEnergy * 0.24;
       this.opts.onJogEnergy(this.jogEnergy);
 
       if (this.jogEnergy > 0.72 && now - this.lastSprintAt > 2400) {
@@ -1195,22 +1237,57 @@ export class PoseTracker {
       ctx.stroke();
     }
 
-    // Draw MediaPipe Pose AI skeleton
+    // Draw 33-point MediaPipe BlazePose visualization:
+    // Magenta bounding box, crisp white skeleton lines, red/orange joint dots,
+    // green landmark index numbers (0..32), and blue center-of-mass dot!
     if (lm && this.opts.showSkeleton) {
       const toX = (x: number) => (this.opts.mirror ? 1 - x : x) * w;
       const toY = (y: number) => y * h;
 
-      ctx.lineCap = 'round';
-      ctx.lineWidth = 2.8;
-      ctx.strokeStyle = this.isJumping
-        ? '#5eead4'
-        : this.isCrouching
-          ? '#fb923c'
-          : '#fde047';
+      // 1. Compute tight dynamic bounding box around all visible landmarks
+      let minX = w;
+      let minY = h;
+      let maxX = 0;
+      let maxY = 0;
+      let visibleCount = 0;
+      for (let i = 0; i < lm.length; i++) {
+        const p = lm[i];
+        if ((p.visibility ?? 0.5) < 0.25) continue;
+        const px = toX(p.x);
+        const py = toY(p.y);
+        if (px < minX) minX = px;
+        if (py < minY) minY = py;
+        if (px > maxX) maxX = px;
+        if (py > maxY) maxY = py;
+        visibleCount += 1;
+      }
 
+      if (visibleCount >= 4) {
+        const padX = Math.max(10, (maxX - minX) * 0.12);
+        const padY = Math.max(12, (maxY - minY) * 0.08);
+        const bx = Math.max(2, minX - padX);
+        const by = Math.max(2, minY - padY);
+        const bw = Math.min(w - bx - 2, maxX - minX + padX * 2);
+        const bh = Math.min(h - by - 2, maxY - minY + padY * 2);
+
+        // Magenta person bounding box (iconic match to reference!)
+        ctx.strokeStyle = this.isJumping
+          ? '#5eead4'
+          : this.isCrouching
+            ? '#fb923c'
+            : '#e845c9';
+        ctx.lineWidth = 2.6;
+        ctx.strokeRect(bx, by, bw, bh);
+      }
+
+      // 2. Crisp white full-body skeleton connections (arms, hands, torso, legs, feet)
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#ffffff';
       for (const [a, b] of SKELETON_CONNECTIONS) {
         const p1 = lm[a];
         const p2 = lm[b];
+        if (!p1 || !p2) continue;
         if ((p1.visibility ?? 0.5) < 0.25 || (p2.visibility ?? 0.5) < 0.25) continue;
         ctx.beginPath();
         ctx.moveTo(toX(p1.x), toY(p1.y));
@@ -1218,31 +1295,47 @@ export class PoseTracker {
         ctx.stroke();
       }
 
-      const joints = [
-        LM.NOSE,
-        LM.LEFT_SHOULDER,
-        LM.RIGHT_SHOULDER,
-        LM.LEFT_ELBOW,
-        LM.RIGHT_ELBOW,
-        LM.LEFT_WRIST,
-        LM.RIGHT_WRIST,
-        LM.LEFT_HIP,
-        LM.RIGHT_HIP,
-        LM.LEFT_KNEE,
-        LM.RIGHT_KNEE,
-      ];
-      for (const idx of joints) {
+      // 3. Red/orange joint dots on ALL 33 landmarks + green landmark ID indices!
+      const showIds = this.opts.showLandmarkIds ?? true;
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'left';
+      for (let idx = 0; idx < lm.length; idx++) {
         const p = lm[idx];
         if ((p.visibility ?? 0.5) < 0.25) continue;
+        const px = toX(p.x);
+        const py = toY(p.y);
         const isWrist = idx === LM.LEFT_WRIST || idx === LM.RIGHT_WRIST;
-        ctx.fillStyle =
-          isWrist && (this.leftArmRaised || this.rightArmRaised || this.bothHandsUp)
-            ? '#38bdf8'
-            : '#fef08a';
+        const isActiveWrist = isWrist && (this.leftArmRaised || this.rightArmRaised || this.bothHandsUp);
+
+        ctx.fillStyle = isActiveWrist ? '#38bdf8' : '#ff4522';
         ctx.beginPath();
-        ctx.arc(toX(p.x), toY(p.y), isWrist ? 5 : 3.5, 0, Math.PI * 2);
+        ctx.arc(px, py, isActiveWrist ? 5.2 : isWrist ? 4.2 : 3.4, 0, Math.PI * 2);
         ctx.fill();
+
+        if (showIds && LABELED_INDICES.has(idx)) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+          ctx.fillText(String(idx), px + 5, py - 2);
+          ctx.fillStyle = '#4ade80';
+          ctx.fillText(String(idx), px + 4, py - 3);
+        }
       }
+
+      // 4. Blue Center-of-Mass / Hip-Midpoint tracking dot (drives live game steering!)
+      const lh = lm[LM.LEFT_HIP];
+      const rh = lm[LM.RIGHT_HIP];
+      const ls = lm[LM.LEFT_SHOULDER];
+      const rs = lm[LM.RIGHT_SHOULDER];
+      const hipOk = (lh.visibility ?? 0) > 0.35 && (rh.visibility ?? 0) > 0.35;
+      const comX = toX(hipOk ? (lh.x + rh.x) * 0.5 : (ls.x + rs.x) * 0.5);
+      const comY = toY(hipOk ? (lh.y + rh.y) * 0.5 : (ls.y + rs.y) * 0.5);
+
+      ctx.fillStyle = '#3b82f6';
+      ctx.beginPath();
+      ctx.arc(comX, comY, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
     }
 
     // Calibration progress ring (clearly shows waiting for camera frames vs holding still!)

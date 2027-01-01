@@ -596,13 +596,18 @@ button:disabled {
   right: 18px;
   bottom: 18px;
   z-index: 22;
-  width: 256px;
+  width: 266px;
   border-radius: 16px;
   overflow: hidden;
   background: var(--obsidian-900);
   border: 1px solid var(--border-gold);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(10px);
+  transition: width 0.2s ease;
+}
+
+.cam-pip.expanded {
+  width: min(480px, 92vw);
 }
 
 .cam-source-bar {
@@ -1631,9 +1636,13 @@ kbd {
     margin-bottom: 132px;
   }
   .cam-pip {
-    width: 184px;
+    width: min(260px, calc(100vw - 20px));
     right: 10px;
     bottom: 10px;
+  }
+  .cam-pip-header {
+    flex-wrap: wrap;
+    gap: 4px;
   }
   .upgrade-grid,
   .skin-grid,

@@ -622,6 +622,9 @@ export function App() {
         onToggleSkeleton={() =>
           handleSettingsChange({ showSkeleton: !save.settings.showSkeleton })
         }
+        onToggleLandmarkIds={(show) =>
+          trackerRef.current?.updateOptions({ showLandmarkIds: show })
+        }
         onCalibrate={handleRecalibrate}
         onToggleCamera={() => void handleToggleCamera()}
         onOpenAlternatives={() => setShowBridge(true)}
