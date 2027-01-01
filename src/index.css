@@ -719,6 +719,355 @@ button:disabled {
   opacity: 0.75;
 }
 
+.cam-btn-row {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+
+.btn-cam-alt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--gold-100);
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--border-gold);
+}
+
+/* Camera & Alternatives Bridge Modal */
+.bridge-card {
+  width: min(680px, 95vw);
+}
+
+.bridge-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.bridge-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 8px;
+  border-radius: 10px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-soft);
+}
+
+.bridge-tabs button.active {
+  background: rgba(245, 158, 11, 0.24);
+  color: var(--gold-300);
+  border-color: var(--gold-400);
+}
+
+.bridge-panel {
+  text-align: left;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border-soft);
+}
+
+.bridge-note {
+  font-size: 0.84rem;
+  line-height: 1.48;
+  color: var(--gold-100);
+  margin-bottom: 12px;
+}
+
+.bridge-sub {
+  display: block;
+  margin-top: 8px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.cam-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cam-device-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-soft);
+  color: var(--text-main);
+}
+
+.cam-device-item.active {
+  border-color: #4ade80;
+  background: rgba(74, 222, 128, 0.14);
+}
+
+.cam-device-item.virtual {
+  opacity: 0.78;
+}
+
+.cam-device-meta {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.tag-ok {
+  color: #4ade80;
+  font-size: 0.68rem;
+}
+
+.tag-warn {
+  color: #fb923c;
+  font-size: 0.68rem;
+}
+
+.bridge-empty {
+  padding: 14px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.bridge-qr-wrap {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.qr-box {
+  padding: 10px;
+  border-radius: 14px;
+  background: #fff8e7;
+  flex-shrink: 0;
+}
+
+.qr-info {
+  flex: 1;
+  min-width: 240px;
+}
+
+.qr-info h3 {
+  font-size: 1rem;
+  color: var(--gold-300);
+  margin-bottom: 6px;
+}
+
+.qr-info p {
+  font-size: 0.82rem;
+  line-height: 1.44;
+  color: var(--text-muted);
+}
+
+.url-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--border-gold);
+}
+
+.url-copy-row code {
+  flex: 1;
+  font-size: 0.76rem;
+  color: #fde047;
+  word-break: break-all;
+}
+
+.ip-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ip-chip {
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--gold-100);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.ipcam-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.ipcam-input-row input {
+  flex: 1;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-gold);
+  background: rgba(0, 0, 0, 0.42);
+  color: var(--text-main);
+  font-family: var(--font-ui);
+  font-size: 0.85rem;
+}
+
+/* Mobile Phone Remote Controller UI (?phone=1) */
+.phone-remote-shell {
+  min-height: 100vh;
+  width: 100%;
+  padding: 18px 16px 24px;
+  background: radial-gradient(circle at top, #364720, #16180f 65%);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  touch-action: manipulation;
+}
+
+.phone-remote-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.phone-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--gold-300);
+  font-size: 0.92rem;
+}
+
+.phone-dot {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--gold-100);
+}
+
+.phone-dot.live {
+  background: rgba(74, 222, 128, 0.25);
+  color: #86efac;
+  border: 1px solid #4ade80;
+}
+
+.phone-status-pill {
+  text-align: center;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border-gold);
+  font-weight: 800;
+  color: var(--gold-300);
+  font-size: 0.88rem;
+}
+
+.phone-top-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.phone-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  flex: 1;
+  max-height: 440px;
+}
+
+.pad-btn {
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 800;
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  color: var(--gold-100);
+  background: rgba(54, 50, 42, 0.9);
+  border: 2px solid rgba(154, 152, 134, 0.55);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.4);
+}
+
+.pad-btn.main {
+  background: linear-gradient(180deg, #fde047, #f59e0b);
+  color: #1f1404;
+  border-color: #fef3c7;
+}
+
+.pad-btn.sprint {
+  background: linear-gradient(180deg, #fb923c, #ea580c);
+  color: #fff;
+  border-color: #fed7aa;
+}
+
+.pad-btn.turn {
+  background: rgba(34, 94, 72, 0.9);
+  border-color: #4ade80;
+}
+
+.phone-tip {
+  text-align: center;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+/* Optional On-Screen Virtual Pad (Desktop / Touch) */
+.onscreen-pad {
+  position: fixed;
+  left: 78px;
+  bottom: 22px;
+  z-index: 16;
+  display: flex;
+  gap: 14px;
+  align-items: flex-end;
+}
+
+.osp-group {
+  display: flex;
+  gap: 6px;
+}
+
+.osp-btn {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: var(--gold-100);
+  background: rgba(24, 20, 14, 0.78);
+  border: 1.5px solid var(--border-gold);
+  backdrop-filter: blur(6px);
+}
+
+.osp-btn.accent {
+  background: rgba(245, 158, 11, 0.85);
+  color: #1f1404;
+}
+
 .cam-action-badge {
   position: absolute;
   top: 8px;

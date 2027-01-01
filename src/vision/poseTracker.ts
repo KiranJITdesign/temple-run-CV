@@ -1,11 +1,15 @@
 import { FilesetResolver, PoseLandmarker, type NormalizedLandmark } from '@mediapipe/tasks-vision';
 import type {
+  CameraDeviceOption,
+  InputSource,
   Lane,
   PoseActionType,
   PoseDebugSnapshot,
   TrackingMode,
   VisionStatus,
 } from '../types/game';
+
+const VIRTUAL_CAM_REGEX = /link to windows|phone link|v2025|virtual|obs|iriun|droidcam|manycam|snap camera|camo/i;
 
 // MediaPipe Pose landmark indices
 const LM = {
@@ -70,6 +74,11 @@ const CDN_MODEL_URL =
 export class PoseTracker {
   private landmarker: PoseLandmarker | null = null;
   private trackingMode: TrackingMode = 'none';
+  private inputSource: InputSource = 'none';
+  private preferredDeviceId: string | null = null;
+  private activeCameraLabel: string | null = null;
+  private ipCamImg: HTMLImageElement | null = null;
+  private videoObjectUrl: string | null = null;
   private startingPromise: Promise<boolean> | null = null;
   private detectErrorStreak = 0;
   private lastDetectTs = 0;
@@ -163,6 +172,149 @@ export class PoseTracker {
     return this.trackingMode;
   }
 
+  public setPreferredDevice(deviceId: string | null): void {
+    this.preferredDeviceId = deviceId;
+  }
+
+  public async listCameras(): Promise<CameraDeviceOption[]> {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === 'videoinput')
+        .map((d, idx) => {
+          const label = d.label || `Camera ${idx + 1}`;
+          return {
+            deviceId: d.deviceId,
+            label,
+            isVirtual: VIRTUAL_CAM_REGEX.test(label),
+          };
+        });
+    } catch {
+      return [];
+    }
+  }
+
+  public injectExternalAction(action: PoseActionType): void {
+    this.lastAction = action;
+    this.lastActionAt = performance.now();
+    this.emitDebug(this.lastActionAt);
+  }
+
+  public async startFromVideoFile(file: File): Promise<boolean> {
+    this.stop();
+    this.errorMessage = null;
+    try {
+      if (this.videoObjectUrl) URL.revokeObjectURL(this.videoObjectUrl);
+      this.videoObjectUrl = URL.createObjectURL(file);
+      this.inputSource = 'video';
+      this.activeCameraLabel = file.name;
+
+      if (this.video) {
+        this.video.srcObject = null;
+        this.video.src = this.videoObjectUrl;
+        this.video.loop = true;
+        this.video.muted = true;
+        await this.video.play();
+      }
+
+      if (!this.landmarker && this.trackingMode !== 'motion') {
+        this.setStatus('loading_model');
+        this.emitDebug(performance.now());
+        await this.initPoseLandmarker();
+      } else if (this.landmarker) {
+        this.trackingMode = 'pose_ai';
+      }
+
+      this.running = true;
+      this.lastVideoTime = -1;
+      this.lastDetectTs = 0;
+      this.lastFrameTs = performance.now();
+      this.baseline = null;
+      if (this.trackingMode === 'pose_ai') this.startCalibration();
+      else {
+        this.enableMotionFallback();
+        this.baseline = { centerX: 0.5, shoulderY: 0.45, torsoHeight: 0.25, shoulderWidth: 0.2 };
+        this.setStatus('ready');
+        this.opts.onCalibrated?.();
+      }
+      this.emitDebug(performance.now());
+      this.loop();
+      return true;
+    } catch (err) {
+      this.errorMessage = err instanceof Error ? err.message : 'Unable to play video file.';
+      this.setStatus('error');
+      this.emitDebug(performance.now());
+      return false;
+    }
+  }
+
+  public async startFromIpStream(rawUrl: string): Promise<boolean> {
+    this.stop();
+    this.errorMessage = null;
+    const trimmed = rawUrl.trim();
+    if (!trimmed) {
+      this.errorMessage = 'Enter your IP Webcam URL (e.g. http://192.168.1.5:8080/video).';
+      this.setStatus('error');
+      this.emitDebug(performance.now());
+      return false;
+    }
+
+    try {
+      this.setStatus('requesting_camera');
+      this.emitDebug(performance.now());
+
+      // Route local HTTP MJPEG stream through Vite's LAN proxy so canvas isn't CORS-tainted!
+      const proxyUrl = `/api/ipcam?url=${encodeURIComponent(trimmed)}`;
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => reject(new Error('IP Camera timed out. Check Wi-Fi & IP address.')), 6500);
+        img.onload = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        img.onerror = () => {
+          window.clearTimeout(timer);
+          reject(new Error('Could not connect to IP Camera. Check URL & Wi-Fi.'));
+        };
+        img.src = proxyUrl;
+      });
+      this.ipCamImg = img;
+      this.inputSource = 'ipcam';
+      this.activeCameraLabel = `IP Cam (${trimmed.replace(/^https?:\/\//, '').split('/')[0]})`;
+
+      if (!this.landmarker && this.trackingMode !== 'motion') {
+        this.setStatus('loading_model');
+        this.emitDebug(performance.now());
+        await this.initPoseLandmarker();
+      } else if (this.landmarker) {
+        this.trackingMode = 'pose_ai';
+      }
+
+      this.running = true;
+      this.lastDetectTs = 0;
+      this.lastFrameTs = performance.now();
+      this.baseline = null;
+      if (this.trackingMode === 'pose_ai') this.startCalibration();
+      else {
+        this.enableMotionFallback();
+        this.baseline = { centerX: 0.5, shoulderY: 0.45, torsoHeight: 0.25, shoulderWidth: 0.2 };
+        this.setStatus('ready');
+        this.opts.onCalibrated?.();
+      }
+      this.emitDebug(performance.now());
+      this.loop();
+      return true;
+    } catch (err) {
+      this.ipCamImg = null;
+      this.errorMessage = err instanceof Error ? err.message : 'Unable to connect to IP Camera.';
+      this.setStatus('error');
+      this.emitDebug(performance.now());
+      return false;
+    }
+  }
+
   public async start(): Promise<boolean> {
     if (this.running) return true;
     if (this.startingPromise) return this.startingPromise;
@@ -185,17 +337,57 @@ export class PoseTracker {
         throw new Error('Webcam API is unavailable in this browser. Open on localhost or HTTPS.');
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-        },
-        audio: false,
-      });
+      // Auto-skip disconnected virtual cameras (like "Link to Windows" / "V2025") when a real webcam exists!
+      let targetDeviceId = this.preferredDeviceId;
+      if (!targetDeviceId) {
+        const cams = await this.listCameras();
+        const realCam = cams.find((c) => !c.isVirtual && c.deviceId);
+        if (realCam) targetDeviceId = realCam.deviceId;
+      }
+
+      const tryGetStream = async (devId: string | null) =>
+        navigator.mediaDevices.getUserMedia({
+          video: devId
+            ? { deviceId: { exact: devId }, width: { ideal: 640 }, height: { ideal: 480 } }
+            : { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false,
+        });
+
+      let stream: MediaStream;
+      try {
+        stream = await tryGetStream(targetDeviceId);
+      } catch (firstErr) {
+        // Fallback: enumerate all cameras and pick first working hardware camera!
+        if (targetDeviceId) {
+          stream = await tryGetStream(null);
+        } else {
+          throw firstErr;
+        }
+      }
       this.stream = stream;
+      this.inputSource = 'webcam';
+      const activeTrack = stream.getVideoTracks()[0];
+      this.activeCameraLabel = activeTrack?.label || 'Hardware Webcam';
+
+      // If browser gave us a virtual Link-to-Windows camera while another real webcam exists, swap automatically!
+      if (!this.preferredDeviceId && VIRTUAL_CAM_REGEX.test(this.activeCameraLabel)) {
+        const cams = await this.listCameras();
+        const realCam = cams.find((c) => !c.isVirtual && c.deviceId && c.deviceId !== activeTrack?.getSettings().deviceId);
+        if (realCam) {
+          try {
+            const altStream = await tryGetStream(realCam.deviceId);
+            stream.getTracks().forEach((t) => t.stop());
+            stream = altStream;
+            this.stream = altStream;
+            this.activeCameraLabel = altStream.getVideoTracks()[0]?.label || realCam.label;
+          } catch {
+            // Keep original stream if alternate fails
+          }
+        }
+      }
 
       if (this.video) {
+        this.video.src = '';
         this.video.srcObject = stream;
         await this.video.play().catch(() => {});
       }
@@ -369,9 +561,16 @@ export class PoseTracker {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
     }
+    if (this.ipCamImg) {
+      this.ipCamImg.src = '';
+      this.ipCamImg = null;
+    }
     if (this.video) {
       this.video.srcObject = null;
+      this.video.removeAttribute('src');
     }
+    this.inputSource = 'none';
+    this.activeCameraLabel = null;
   }
 
   private setStatus(status: VisionStatus): void {
@@ -389,17 +588,26 @@ export class PoseTracker {
     this.rafId = requestAnimationFrame(this.loop);
 
     const now = performance.now();
-    if (
-      !this.video ||
-      this.video.readyState < 2 ||
-      this.video.videoWidth === 0 ||
-      this.video.videoHeight === 0
-    ) {
+    const isIpCam = this.inputSource === 'ipcam' && this.ipCamImg && this.ipCamImg.complete && this.ipCamImg.naturalWidth > 0;
+    const sourceEl: HTMLVideoElement | HTMLImageElement | null = isIpCam ? this.ipCamImg : this.video;
+
+    if (!isIpCam) {
+      if (
+        !this.video ||
+        this.video.readyState < 2 ||
+        this.video.videoWidth === 0 ||
+        this.video.videoHeight === 0
+      ) {
+        return;
+      }
+      if (this.video.currentTime === this.lastVideoTime) return;
+      this.lastVideoTime = this.video.currentTime;
+    } else if (now - this.lastFrameTs < 45) {
+      // Cap MJPEG frame processing to ~22fps for silky 3D rendering!
       return;
     }
 
-    if (this.video.currentTime === this.lastVideoTime) return;
-    this.lastVideoTime = this.video.currentTime;
+    if (!sourceEl) return;
 
     const dtMs = Math.max(1, now - this.lastFrameTs);
     this.lastFrameTs = now;
@@ -407,7 +615,7 @@ export class PoseTracker {
     this.fpsSmooth = this.fpsSmooth === 0 ? instantFps : this.fpsSmooth * 0.85 + instantFps * 0.15;
 
     if (this.trackingMode === 'motion') {
-      this.processMotionFallback(now);
+      this.processMotionFallback(now, sourceEl);
       if (now - this.lastDebugEmit > 60) this.emitDebug(now);
       return;
     }
@@ -423,7 +631,7 @@ export class PoseTracker {
 
     let landmarks: NormalizedLandmark[] | null = null;
     try {
-      const result = this.landmarker.detectForVideo(this.video, tsMs);
+      const result = this.landmarker.detectForVideo(sourceEl, tsMs);
       this.detectErrorStreak = 0;
       if (result.landmarks && result.landmarks.length > 0) {
         landmarks = result.landmarks[0];
@@ -499,14 +707,14 @@ export class PoseTracker {
     this.opts.onCalibrated?.();
   }
 
-  private processMotionFallback(now: number): void {
-    if (!this.video || !this.motionCanvas) return;
+  private processMotionFallback(now: number, source: HTMLVideoElement | HTMLImageElement): void {
+    if (!this.motionCanvas) return;
     const mw = this.motionCanvas.width;
     const mh = this.motionCanvas.height;
     const mctx = this.motionCanvas.getContext('2d', { willReadFrequently: true });
     if (!mctx) return;
 
-    mctx.drawImage(this.video, 0, 0, mw, mh);
+    mctx.drawImage(source, 0, 0, mw, mh);
     const frame = mctx.getImageData(0, 0, mw, mh).data;
     const gray = new Uint8Array(mw * mh);
     for (let i = 0; i < mw * mh; i++) {
@@ -809,6 +1017,17 @@ export class PoseTracker {
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
+    // If streaming an IP Webcam, paint the frame onto the overlay canvas behind guides!
+    if (this.inputSource === 'ipcam' && this.ipCamImg && this.ipCamImg.complete && this.ipCamImg.naturalWidth > 0) {
+      ctx.save();
+      if (this.opts.mirror) {
+        ctx.translate(w, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(this.ipCamImg, 0, 0, w, h);
+      ctx.restore();
+    }
+
     // Draw lane & jump/duck threshold guides
     if (this.baseline) {
       const sens = Math.max(0.55, Math.min(1.8, this.opts.sensitivity));
@@ -970,6 +1189,8 @@ export class PoseTracker {
     this.opts.onDebug({
       status: this.status,
       trackingMode: this.trackingMode,
+      inputSource: this.inputSource,
+      activeCameraLabel: this.activeCameraLabel,
       errorMessage: this.errorMessage,
       confidence: this.confidence,
       fps: Math.round(this.fpsSmooth),

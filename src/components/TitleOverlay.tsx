@@ -6,6 +6,7 @@ import {
   Keyboard,
   Settings,
   ShoppingBag,
+  Smartphone,
   Trophy,
 } from 'lucide-react';
 import type { SaveData } from '../types/game';
@@ -16,6 +17,7 @@ interface TitleOverlayProps {
   onPlayKeyboard: () => void;
   onOpenShop: () => void;
   onOpenSettings: () => void;
+  onOpenAlternatives: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
@@ -24,6 +26,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onPlayKeyboard,
   onOpenShop,
   onOpenSettings,
+  onOpenAlternatives,
 }) => {
   return (
     <div className="title-overlay">
@@ -68,6 +71,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </div>
 
         <div className="title-secondary-row">
+          <button type="button" className="btn-ghost" onClick={onOpenAlternatives}>
+            <Smartphone size={16} />
+            PHONE / ALT CAMERA
+          </button>
           <button type="button" className="btn-ghost" onClick={onOpenShop}>
             <ShoppingBag size={16} />
             UPGRADES & SKINS

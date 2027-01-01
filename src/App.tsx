@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CameraPip } from './components/CameraPip';
 import { GameHud } from './components/GameHud';
 import { GameOverOverlay } from './components/GameOverOverlay';
+import { OnScreenPad } from './components/OnScreenPad';
+import { PhoneBridgeModal } from './components/PhoneBridgeModal';
+import { PhoneController } from './components/PhoneController';
 import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
 import { TitleOverlay } from './components/TitleOverlay';
@@ -11,6 +14,7 @@ import { loadSaveData, persistSaveData } from './storage/saveData';
 import {
   EXPLORER_SKINS,
   getUpgradeCost,
+  type CameraDeviceOption,
   type GameSettings,
   type HudSnapshot,
   type Lane,
@@ -56,6 +60,8 @@ const INITIAL_HUD: HudSnapshot = {
 const INITIAL_DEBUG: PoseDebugSnapshot = {
   status: 'idle',
   trackingMode: 'none',
+  inputSource: 'none',
+  activeCameraLabel: null,
   errorMessage: null,
   confidence: 0,
   fps: 0,
@@ -75,6 +81,10 @@ const INITIAL_DEBUG: PoseDebugSnapshot = {
 };
 
 export function App() {
+  const isPhoneRemoteMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('phone') === '1';
+
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<TempleRunEngine | null>(null);
   const audioRef = useRef<TempleAudio>(new TempleAudio());
@@ -88,6 +98,10 @@ export function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [poseDebug, setPoseDebug] = useState<PoseDebugSnapshot>(INITIAL_DEBUG);
   const [cameraActive, setCameraActive] = useState(false);
+  const [phoneLinked, setPhoneLinked] = useState(false);
+  const [cameras, setCameras] = useState<CameraDeviceOption[]>([]);
+  const [showBridge, setShowBridge] = useState(false);
+  const [showOnScreenPad, setShowOnScreenPad] = useState(false);
   const [showShop, setShowShop] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
 
@@ -143,7 +157,7 @@ export function App() {
 
   // Initialize Three.js engine & MediaPipe PoseTracker once
   useEffect(() => {
-    if (!mountRef.current) return;
+    if (isPhoneRemoteMode || !mountRef.current) return;
     const initialSave = saveRef.current;
     const audio = audioRef.current;
     audio.setMuted(initialSave.settings.muted);
@@ -218,7 +232,47 @@ export function App() {
       trackerRef.current = null;
       engineRef.current = null;
     };
-  }, [handleJogEnergy, handlePoseAction, handlePoseLane, updateSave]);
+  }, [handleJogEnergy, handlePoseAction, handlePoseLane, isPhoneRemoteMode, updateSave]);
+
+  // Listen to Wi-Fi Phone Remote SSE events (zero Link to Windows needed!)
+  useEffect(() => {
+    if (isPhoneRemoteMode) return;
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource('/api/events');
+      es.addEventListener('action', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as { action?: string };
+          setPhoneLinked(true);
+          const engine = engineRef.current;
+          if (!engine || !data.action) return;
+          audioRef.current.unlock();
+          if (data.action === 'PAUSE') {
+            engine.togglePause();
+            return;
+          }
+          if (data.action === 'LANE_LEFT') {
+            engine.shiftLane(-1);
+            trackerRef.current?.injectExternalAction('LANE_LEFT');
+          } else if (data.action === 'LANE_RIGHT') {
+            engine.shiftLane(1);
+            trackerRef.current?.injectExternalAction('LANE_RIGHT');
+          } else if (data.action === 'LANE_CENTER') {
+            engine.setTargetLane(0);
+            trackerRef.current?.injectExternalAction('LANE_CENTER');
+          } else {
+            handlePoseAction(data.action as PoseActionType);
+            trackerRef.current?.injectExternalAction(data.action as PoseActionType);
+          }
+        } catch {
+          // Ignore malformed events
+        }
+      });
+    } catch {
+      // Ignore if running from static build without dev relay
+    }
+    return () => es?.close();
+  }, [handlePoseAction, isPhoneRemoteMode]);
 
   // Sync tracker & engine options whenever settings change
   useEffect(() => {
@@ -381,6 +435,36 @@ export function App() {
     }
   }, [cameraActive]);
 
+  const handleRefreshCameras = useCallback(() => {
+    trackerRef.current?.listCameras().then(setCameras).catch(() => {});
+  }, []);
+
+  const handleSelectCamera = useCallback(async (deviceId: string) => {
+    const tracker = trackerRef.current;
+    if (!tracker) return;
+    tracker.setPreferredDevice(deviceId);
+    tracker.stop();
+    setCameraActive(true);
+    const ok = await tracker.start();
+    if (!ok) setCameraActive(false);
+  }, []);
+
+  const handleConnectIpCam = useCallback(async (url: string) => {
+    const tracker = trackerRef.current;
+    if (!tracker) return;
+    setCameraActive(true);
+    const ok = await tracker.startFromIpStream(url);
+    if (!ok) setCameraActive(false);
+  }, []);
+
+  const handlePickVideoFile = useCallback(async (file: File) => {
+    const tracker = trackerRef.current;
+    if (!tracker) return;
+    setCameraActive(true);
+    const ok = await tracker.startFromVideoFile(file);
+    if (!ok) setCameraActive(false);
+  }, []);
+
   const handleRecalibrate = useCallback(() => {
     const tracker = trackerRef.current;
     if (tracker && tracker.isRunning()) {
@@ -457,19 +541,24 @@ export function App() {
     [updateSave],
   );
 
+  if (isPhoneRemoteMode) {
+    return <PhoneController />;
+  }
+
   return (
     <div className="app-shell">
       {/* Live 3D Three.js Canvas */}
       <div ref={mountRef} className="canvas-root" />
 
       {/* Title Screen */}
-      {hud.phase === 'title' && !showShop && !showSettings && (
+      {hud.phase === 'title' && !showShop && !showSettings && !showBridge && (
         <TitleOverlay
           save={save}
           onPlayCamera={() => void handlePlayCamera()}
           onPlayKeyboard={handlePlayKeyboard}
           onOpenShop={() => setShowShop(true)}
           onOpenSettings={() => setShowSettings(true)}
+          onOpenAlternatives={() => setShowBridge(true)}
         />
       )}
 
@@ -529,13 +618,41 @@ export function App() {
         mirror={save.settings.mirrorCamera}
         showSkeleton={save.settings.showSkeleton}
         cameraActive={cameraActive}
+        phoneLinked={phoneLinked}
         onToggleSkeleton={() =>
           handleSettingsChange({ showSkeleton: !save.settings.showSkeleton })
         }
         onCalibrate={handleRecalibrate}
         onToggleCamera={() => void handleToggleCamera()}
+        onOpenAlternatives={() => setShowBridge(true)}
         onBindElements={handleBindCameraElements}
       />
+
+      {/* Optional On-Screen Virtual Pad */}
+      <OnScreenPad
+        visible={showOnScreenPad && hud.phase === 'playing'}
+        onJump={() => engineRef.current?.triggerJump()}
+        onSlide={() => engineRef.current?.triggerSlide()}
+        onLeft={() => engineRef.current?.shiftLane(-1)}
+        onRight={() => engineRef.current?.shiftLane(1)}
+        onTurnLeft={() => engineRef.current?.triggerTurn('left')}
+        onTurnRight={() => engineRef.current?.triggerTurn('right')}
+      />
+
+      {/* Camera / Phone Remote / IP Cam / Video Alternatives Modal */}
+      {showBridge && (
+        <PhoneBridgeModal
+          cameras={cameras}
+          activeCameraLabel={poseDebug.activeCameraLabel}
+          onRefreshCameras={handleRefreshCameras}
+          onSelectCamera={(id) => void handleSelectCamera(id)}
+          onConnectIpCam={(url) => void handleConnectIpCam(url)}
+          onPickVideoFile={(file) => void handlePickVideoFile(file)}
+          onToggleOnScreenPad={() => setShowOnScreenPad((v) => !v)}
+          onScreenPadEnabled={showOnScreenPad}
+          onClose={() => setShowBridge(false)}
+        />
+      )}
 
       {/* Armory / Upgrades & Skins Modal */}
       {showShop && (

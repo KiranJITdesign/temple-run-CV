@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Camera, CameraOff, Crosshair, Eye, EyeOff } from 'lucide-react';
+import { Camera, CameraOff, Crosshair, Eye, EyeOff, Smartphone } from 'lucide-react';
 import type { PoseDebugSnapshot } from '../types/game';
 
 interface CameraPipProps {
@@ -9,8 +9,10 @@ interface CameraPipProps {
   onToggleSkeleton: () => void;
   onCalibrate: () => void;
   onToggleCamera: () => void;
+  onOpenAlternatives: () => void;
   onBindElements: (video: HTMLVideoElement | null, canvas: HTMLCanvasElement | null) => void;
   cameraActive: boolean;
+  phoneLinked: boolean;
 }
 
 const ACTION_LABELS: Record<string, string> = {
@@ -32,8 +34,10 @@ export const CameraPip: React.FC<CameraPipProps> = ({
   onToggleSkeleton,
   onCalibrate,
   onToggleCamera,
+  onOpenAlternatives,
   onBindElements,
   cameraActive,
+  phoneLinked,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -105,6 +109,14 @@ export const CameraPip: React.FC<CameraPipProps> = ({
           <button
             type="button"
             className="icon-chip"
+            onClick={onOpenAlternatives}
+            title="Switch camera, Phone Remote QR, IP Webcam, or Video File"
+          >
+            <Smartphone size={13} />
+          </button>
+          <button
+            type="button"
+            className="icon-chip"
             onClick={onToggleCamera}
             title={cameraActive ? 'Disable webcam' : 'Enable webcam'}
           >
@@ -126,19 +138,30 @@ export const CameraPip: React.FC<CameraPipProps> = ({
         {debug.status === 'error' ? (
           <div className="cam-fallback cam-error">
             <CameraOff size={20} />
-            <span>{debug.errorMessage ?? 'Camera unavailable. Check permissions.'}</span>
-            <button type="button" className="btn-cam-enable" onClick={onToggleCamera}>
-              <Camera size={13} />
-              RETRY WEBCAM
-            </button>
+            <span>{debug.errorMessage ?? 'Camera unavailable.'}</span>
+            <div className="cam-btn-row">
+              <button type="button" className="btn-cam-enable" onClick={onToggleCamera}>
+                <Camera size={12} /> RETRY
+              </button>
+              <button type="button" className="btn-cam-alt" onClick={onOpenAlternatives}>
+                <Smartphone size={12} /> ALT
+              </button>
+            </div>
           </div>
         ) : !cameraActive ? (
           <div className="cam-fallback">
-            <Camera size={22} />
-            <button type="button" className="btn-cam-enable" onClick={onToggleCamera}>
-              ENABLE WEBCAM
-            </button>
-            <span className="cam-hint">Track body moves live</span>
+            <Camera size={20} />
+            <div className="cam-btn-row">
+              <button type="button" className="btn-cam-enable" onClick={onToggleCamera}>
+                WEBCAM
+              </button>
+              <button type="button" className="btn-cam-alt" onClick={onOpenAlternatives}>
+                <Smartphone size={12} /> PHONE
+              </button>
+            </div>
+            <span className="cam-hint">
+              {phoneLinked ? 'Phone Remote Linked!' : 'PC Webcam, Phone QR, or IP Cam'}
+            </span>
           </div>
         ) : null}
 

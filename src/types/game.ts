@@ -120,9 +120,19 @@ export type VisionStatus =
 
 export type TrackingMode = 'none' | 'pose_ai' | 'motion';
 
+export type InputSource = 'webcam' | 'ipcam' | 'video' | 'phone_remote' | 'none';
+
+export interface CameraDeviceOption {
+  deviceId: string;
+  label: string;
+  isVirtual: boolean;
+}
+
 export interface PoseDebugSnapshot {
   status: VisionStatus;
   trackingMode: TrackingMode;
+  inputSource: InputSource;
+  activeCameraLabel: string | null;
   errorMessage: string | null;
   confidence: number;
   fps: number;
