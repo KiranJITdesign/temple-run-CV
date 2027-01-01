@@ -21,105 +21,136 @@ export interface RunnerRig {
   applySkin: (skin: ExplorerSkin) => void;
 }
 
+/**
+ * Smooth athletic explorer inspired by the reference screenshot:
+ * sculpted dark hair, leather expedition pack with rolled canvas bedroll,
+ * tanned arms with fingerless gloves, tapered trousers & laced boots.
+ */
 export function createRunnerRig(skin: ExplorerSkin): RunnerRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
-  body.position.y = 0.98;
+  body.position.y = 0.96;
   root.add(body);
 
-  const shirtMat = new THREE.MeshStandardMaterial({ color: skin.shirt, roughness: 0.72 });
-  const pantsMat = new THREE.MeshStandardMaterial({ color: skin.pants, roughness: 0.85 });
-  const hatMat = new THREE.MeshStandardMaterial({ color: skin.hat, roughness: 0.78 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: skin.accent, roughness: 0.6 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: skin.skinTone, roughness: 0.65 });
-  const bootMat = new THREE.MeshStandardMaterial({ color: '#2b1e16', roughness: 0.9 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: '#4c798c', roughness: 0.72 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: '#463226', roughness: 0.85 });
+  const hatMat = new THREE.MeshStandardMaterial({ color: '#8f5f32', roughness: 0.76 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: '#c4833e', roughness: 0.65 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: skin.skinTone, roughness: 0.62 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: '#241a14', roughness: 0.9 });
+  const bedrollMat = new THREE.MeshStandardMaterial({ color: '#cbb68a', roughness: 0.88 });
+  const gloveMat = new THREE.MeshStandardMaterial({ color: '#2f2219', roughness: 0.88 });
+  const bootMat = new THREE.MeshStandardMaterial({ color: '#3b241a', roughness: 0.9 });
 
-  // Torso
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.64, 0.3), shirtMat);
-  torso.position.y = 0.28;
+  // Athletic rounded chest & hips
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.34, 8, 12), shirtMat);
+  torso.scale.set(1.18, 1.0, 0.78);
+  torso.position.y = 0.34;
   torso.castShadow = true;
   body.add(torso);
 
-  // Explorer scarf / bandana
-  const scarf = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.11, 0.34), accentMat);
-  scarf.position.y = 0.6;
-  scarf.castShadow = true;
-  body.add(scarf);
+  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.23, 10, 8), pantsMat);
+  pelvis.scale.set(1.06, 0.78, 0.82);
+  pelvis.position.y = 0.04;
+  pelvis.castShadow = true;
+  body.add(pelvis);
 
-  // Backpack / satchel
-  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.44, 0.2), hatMat);
-  pack.position.set(0, 0.3, 0.24);
+  // Leather belt with brass buckle
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.235, 0.24, 0.08, 12), gloveMat);
+  belt.scale.set(1.08, 1, 0.82);
+  belt.position.y = 0.14;
+  body.add(belt);
+
+  // Detailed tan leather explorer backpack (prominent from chase camera!)
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.44, 0.2), accentMat);
+  pack.position.set(0, 0.36, 0.24);
   pack.castShadow = true;
   body.add(pack);
 
-  // Idol glowing inside satchel pocket!
-  const idolGlow = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.11, 0),
-    new THREE.MeshStandardMaterial({
-      color: '#ffd166',
-      emissive: '#f59e0b',
-      emissiveIntensity: 0.9,
-      metalness: 0.8,
-      roughness: 0.2,
-    }),
-  );
-  idolGlow.position.set(0, 0.54, 0.24);
-  body.add(idolGlow);
+  const packFlap = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.22), hatMat);
+  packFlap.position.set(0, 0.52, 0.25);
+  body.add(packFlap);
 
-  // Head
+  // Leather vertical backpack straps
+  for (const side of [-1, 1]) {
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.46, 0.04), bootMat);
+    strap.position.set(side * 0.12, 0.36, 0.345);
+    body.add(strap);
+  }
+
+  // Rolled canvas bedroll strapped across bottom of backpack!
+  const bedroll = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.48, 10), bedrollMat);
+  bedroll.rotation.z = Math.PI / 2;
+  bedroll.position.set(0, 0.12, 0.28);
+  bedroll.castShadow = true;
+  body.add(bedroll);
+
+  // Rope/strap handle peeking beside shoulder
+  const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.46, 6), bootMat);
+  rope.position.set(-0.22, 0.48, 0.2);
+  rope.rotation.z = 0.18;
+  body.add(rope);
+
+  // Head & dark sculpted hair
   const head = new THREE.Group();
   head.position.y = 0.72;
   body.add(head);
 
-  const skull = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.4), skinMat);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.14, 8), skinMat);
+  neck.position.y = -0.02;
+  head.add(neck);
+
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), skinMat);
+  skull.scale.set(0.92, 1.06, 0.98);
   skull.position.y = 0.16;
   skull.castShadow = true;
   head.add(skull);
 
-  // Explorer hat brim & crown
-  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.48, 0.06, 12), hatMat);
-  brim.position.y = 0.37;
-  brim.castShadow = true;
-  head.add(brim);
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), hairMat);
+  hair.scale.set(0.94, 0.85, 0.98);
+  hair.position.set(0, 0.22, 0.03);
+  head.add(hair);
 
-  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.22, 12), hatMat);
-  crown.position.y = 0.49;
-  crown.castShadow = true;
-  head.add(crown);
-
-  const hatBand = new THREE.Mesh(new THREE.CylinderGeometry(0.275, 0.285, 0.055, 12), accentMat);
-  hatBand.position.y = 0.41;
-  head.add(hatBand);
-
-  // Arms
+  // Smooth articulated arms with fingerless leather gloves
   const createArm = (side: -1 | 1): THREE.Group => {
     const pivot = new THREE.Group();
-    pivot.position.set(side * 0.36, 0.54, 0);
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.46, 0.17), shirtMat);
-    upper.position.y = -0.21;
-    upper.castShadow = true;
-    pivot.add(upper);
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.16, 0.15), skinMat);
-    hand.position.y = -0.49;
-    pivot.add(hand);
+    pivot.position.set(side * 0.31, 0.54, 0);
+
+    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.12, 6, 8), shirtMat);
+    sleeve.position.y = -0.06;
+    pivot.add(sleeve);
+
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.32, 6, 8), skinMat);
+    arm.position.y = -0.26;
+    arm.castShadow = true;
+    pivot.add(arm);
+
+    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), gloveMat);
+    glove.position.y = -0.46;
+    pivot.add(glove);
+
     return pivot;
   };
   const leftArm = createArm(-1);
   const rightArm = createArm(1);
   body.add(leftArm, rightArm);
 
-  // Legs
+  // Smooth articulated legs & laced boots
   const createLeg = (side: -1 | 1): THREE.Group => {
     const pivot = new THREE.Group();
-    pivot.position.set(side * 0.15, -0.02, 0);
-    const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.56, 0.21), pantsMat);
-    thigh.position.y = -0.28;
+    pivot.position.set(side * 0.13, -0.02, 0);
+
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.088, 0.44, 6, 8), pantsMat);
+    thigh.position.y = -0.26;
     thigh.castShadow = true;
     pivot.add(thigh);
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.29), bootMat);
-    boot.position.set(0, -0.62, -0.04);
+
+    const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.12, 6, 8), bootMat);
+    boot.rotation.x = Math.PI * 0.5;
+    boot.position.set(0, -0.62, -0.05);
     boot.castShadow = true;
     pivot.add(boot);
+
     return pivot;
   };
   const leftLeg = createLeg(-1);
@@ -128,12 +159,11 @@ export function createRunnerRig(skin: ExplorerSkin): RunnerRig {
 
   // Shield dome aura
   const shieldBubble = new THREE.Mesh(
-    new THREE.SphereGeometry(1.18, 18, 14),
+    new THREE.SphereGeometry(1.18, 20, 16),
     new THREE.MeshBasicMaterial({
-      color: '#38bdf8',
+      color: '#4ade80',
       transparent: true,
-      opacity: 0.28,
-      wireframe: false,
+      opacity: 0.25,
       depthWrite: false,
     }),
   );
@@ -147,7 +177,7 @@ export function createRunnerRig(skin: ExplorerSkin): RunnerRig {
     new THREE.MeshBasicMaterial({
       color: '#facc15',
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.82,
     }),
   );
   magnetRing.rotation.x = Math.PI / 2;
@@ -157,11 +187,11 @@ export function createRunnerRig(skin: ExplorerSkin): RunnerRig {
 
   // Sprint flame aura cone
   const sprintAura = new THREE.Mesh(
-    new THREE.ConeGeometry(1.15, 2.5, 16, 1, true),
+    new THREE.ConeGeometry(1.1, 2.5, 16, 1, true),
     new THREE.MeshBasicMaterial({
-      color: '#ff922b',
+      color: '#f59e0b',
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.38,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
@@ -172,10 +202,17 @@ export function createRunnerRig(skin: ExplorerSkin): RunnerRig {
   root.add(sprintAura);
 
   const applySkin = (next: ExplorerSkin) => {
-    shirtMat.color.set(next.shirt);
-    pantsMat.color.set(next.pants);
-    hatMat.color.set(next.hat);
-    accentMat.color.set(next.accent);
+    if (next.id === 'scout') {
+      shirtMat.color.set('#4c798c');
+      pantsMat.color.set('#463226');
+      hatMat.color.set('#8f5f32');
+      accentMat.color.set('#c4833e');
+    } else {
+      shirtMat.color.set(next.shirt);
+      pantsMat.color.set(next.pants);
+      hatMat.color.set(next.hat);
+      accentMat.color.set(next.accent);
+    }
     skinMat.color.set(next.skinTone);
   };
 
@@ -208,6 +245,7 @@ export interface MonkeyRig {
   rightLeg: THREE.Group;
 }
 
+/** Smooth hulking muscular Demon Monkey chasing behind */
 export function createDemonMonkey(scale = 1): MonkeyRig {
   const root = new THREE.Group();
   root.scale.setScalar(scale);
@@ -216,234 +254,340 @@ export function createDemonMonkey(scale = 1): MonkeyRig {
   body.position.y = 0.85;
   root.add(body);
 
-  const furMat = new THREE.MeshStandardMaterial({ color: '#2b2422', roughness: 0.9 });
-  const furRimMat = new THREE.MeshStandardMaterial({ color: '#453732', roughness: 0.88 });
-  const boneMat = new THREE.MeshStandardMaterial({ color: '#e6d7b8', roughness: 0.72 });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: '#ffae00' });
+  const furMat = new THREE.MeshStandardMaterial({ color: '#2b221e', roughness: 0.92 });
+  const ruffMat = new THREE.MeshStandardMaterial({ color: '#4c3a30', roughness: 0.9 });
+  const boneMat = new THREE.MeshStandardMaterial({ color: '#e6d8b5', roughness: 0.7 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: '#86efac' });
 
-  // Hulking chest
-  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.88, 0.74), furMat);
+  // Muscular hunched torso
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.56, 12, 10), furMat);
+  chest.scale.set(1.05, 1.0, 0.88);
   chest.position.y = 0.36;
   chest.castShadow = true;
   body.add(chest);
 
-  // Shaggy shoulder ruff so monkeys read vividly from behind!
-  const ruff = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.36, 0.62), furRimMat);
-  ruff.position.set(0, 0.64, 0.06);
-  body.add(ruff);
+  const backHump = new THREE.Mesh(new THREE.SphereGeometry(0.46, 10, 8), ruffMat);
+  backHump.scale.set(1.15, 0.8, 0.9);
+  backHump.position.set(0, 0.62, 0.14);
+  body.add(backHump);
 
-  // Bone spine spikes visible from behind!
+  // Bone spine spikes visible from behind
   for (let i = 0; i < 3; i++) {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.24, 5), boneMat);
-    spike.position.set(0, 0.56 - i * 0.2, 0.38);
-    spike.rotation.x = 0.85;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.24, 6), boneMat);
+    spike.position.set(0, 0.56 - i * 0.2, 0.44);
+    spike.rotation.x = 0.9;
     body.add(spike);
   }
 
-  // Skull mask head
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.56, 0.56), furMat);
-  head.position.set(0, 0.86, -0.18);
+  // Head & bone mask
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 8), furMat);
+  head.position.set(0, 0.88, -0.22);
   head.castShadow = true;
   body.add(head);
 
-  const faceMask = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.44, 0.14), boneMat);
-  faceMask.position.set(0, 0.84, -0.44);
-  body.add(faceMask);
+  const mask = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.36, 0.16), boneMat);
+  mask.position.set(0, 0.86, -0.46);
+  body.add(mask);
 
-  // Glowing amber eyes
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), eyeMat);
-  eyeL.position.set(-0.12, 0.9, -0.5);
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), eyeMat);
+  eyeL.position.set(-0.11, 0.92, -0.53);
   const eyeR = eyeL.clone();
-  eyeR.position.x = 0.12;
+  eyeR.position.x = 0.11;
   body.add(eyeL, eyeR);
 
   // Curved horns
-  const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.38, 6), boneMat);
-  hornL.position.set(-0.26, 1.2, -0.12);
-  hornL.rotation.z = 0.4;
+  const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.36, 6), boneMat);
+  hornL.position.set(-0.26, 1.18, -0.14);
+  hornL.rotation.z = 0.42;
   const hornR = hornL.clone();
   hornR.position.x = 0.26;
-  hornR.rotation.z = -0.4;
+  hornR.rotation.z = -0.42;
   body.add(hornL, hornR);
 
-  const createLimb = (x: number, y: number, w: number, h: number): THREE.Group => {
+  const createLimb = (x: number, y: number, r: number, len: number): THREE.Group => {
     const g = new THREE.Group();
     g.position.set(x, y, 0);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), furMat);
-    mesh.position.y = -h * 0.48;
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 6, 8), furMat);
+    mesh.position.y = -len * 0.52;
     mesh.castShadow = true;
     g.add(mesh);
     return g;
   };
 
-  const leftArm = createLimb(-0.56, 0.68, 0.24, 0.95);
-  const rightArm = createLimb(0.56, 0.68, 0.24, 0.95);
-  const leftLeg = createLimb(-0.28, -0.02, 0.26, 0.68);
-  const rightLeg = createLimb(0.28, -0.02, 0.26, 0.68);
-
+  const leftArm = createLimb(-0.56, 0.65, 0.14, 0.72);
+  const rightArm = createLimb(0.56, 0.65, 0.14, 0.72);
+  const leftLeg = createLimb(-0.26, 0.0, 0.15, 0.46);
+  const rightLeg = createLimb(0.26, 0.0, 0.15, 0.46);
   body.add(leftArm, rightArm, leftLeg, rightLeg);
 
   return { root, body, leftArm, rightArm, leftLeg, rightLeg };
 }
 
-export function createPalmTree(textures: TempleTextures, scale = 1): THREE.Group {
+/** Iconic sculpted lotus-bud finial pillar lining the temple path! */
+let cachedLotusGeo: THREE.LatheGeometry | null = null;
+export function createLotusFinial(textures: TempleTextures, scale = 1): THREE.Group {
+  if (!cachedLotusGeo) {
+    const pts = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.32, 0.05),
+      new THREE.Vector2(0.46, 0.26),
+      new THREE.Vector2(0.5, 0.48),
+      new THREE.Vector2(0.42, 0.76),
+      new THREE.Vector2(0.26, 1.02),
+      new THREE.Vector2(0.09, 1.22),
+      new THREE.Vector2(0.0, 1.32),
+    ];
+    cachedLotusGeo = new THREE.LatheGeometry(pts, 14);
+  }
+
+  const g = new THREE.Group();
+  g.scale.setScalar(scale);
+
+  const plinthMat = new THREE.MeshStandardMaterial({
+    map: textures.stoneSide,
+    color: '#9fa286',
+    roughness: 0.88,
+  });
+  const budMat = new THREE.MeshStandardMaterial({
+    map: textures.lotusBud,
+    color: '#e0dfc4',
+    roughness: 0.76,
+  });
+
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.46, 0.92), plinthMat);
+  plinth.position.y = 0.23;
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.14, 1.04), plinthMat);
+  cap.position.y = 0.52;
+  g.add(cap);
+
+  const bud = new THREE.Mesh(cachedLotusGeo, budMat);
+  bud.position.y = 0.58;
+  bud.castShadow = true;
+  g.add(bud);
+
+  return g;
+}
+
+/**
+ * Colossal weathered stone Temple Elephant statue with ornate purple/gold/teal
+ * saddle tapestry, curved trunk, bronze-tipped tusks & ankle cuffs (from reference!).
+ */
+export function createStoneElephant(textures: TempleTextures, scale = 1): THREE.Group {
+  const g = new THREE.Group();
+  g.scale.setScalar(scale);
+
+  const stoneMat = new THREE.MeshStandardMaterial({
+    map: textures.stoneSide,
+    color: '#b2b092',
+    roughness: 0.86,
+  });
+  const mossTintMat = new THREE.MeshStandardMaterial({
+    map: textures.mossStone,
+    color: '#949d76',
+    roughness: 0.9,
+  });
+  const blanketMat = new THREE.MeshStandardMaterial({
+    map: textures.elephantBlanket,
+    roughness: 0.78,
+  });
+  const cuffMat = new THREE.MeshStandardMaterial({
+    color: '#5c3b6c',
+    metalness: 0.25,
+    roughness: 0.65,
+  });
+  const tuskMat = new THREE.MeshStandardMaterial({
+    color: '#c9a66b',
+    roughness: 0.5,
+  });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: '#1b2b18' });
+
+  // Massive rounded body
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(2.6, 14, 12), stoneMat);
+  torso.scale.set(1.42, 0.95, 0.92);
+  torso.position.y = 4.6;
+  torso.castShadow = true;
+  g.add(torso);
+
+  // Ornate draped saddle blanket over back!
+  const saddle = new THREE.Mesh(new THREE.CylinderGeometry(2.62, 2.75, 2.7, 14, 1, false, -Math.PI * 0.5, Math.PI), blanketMat);
+  saddle.rotation.z = Math.PI / 2;
+  saddle.position.set(-0.2, 4.9, 0);
+  saddle.scale.set(0.95, 1.0, 0.95);
+  g.add(saddle);
+
+  // 4 sculpted pillar legs with ornate purple-gold ankle cuffs
+  const legOffsets: Array<[number, number]> = [
+    [-1.85, -1.2],
+    [-1.85, 1.2],
+    [1.75, -1.2],
+    [1.75, 1.2],
+  ];
+  legOffsets.forEach(([lx, lz], idx) => {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.9, 4.2, 10), mossTintMat);
+    leg.position.set(lx, 2.1, lz);
+    if (idx === 3) {
+      // Iconic lifted front leg like the reference!
+      leg.rotation.z = -0.35;
+      leg.position.y = 2.6;
+      leg.position.x = 2.1;
+    }
+    leg.castShadow = true;
+    g.add(leg);
+
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.95, 0.45, 10), cuffMat);
+    cuff.position.set(leg.position.x, leg.position.y - 1.35, lz);
+    if (idx === 3) cuff.rotation.z = -0.35;
+    g.add(cuff);
+  });
+
+  // Sculpted head & decorative forehead caparison
+  const head = new THREE.Mesh(new THREE.SphereGeometry(1.75, 14, 12), stoneMat);
+  head.scale.set(1.08, 1.0, 0.92);
+  head.position.set(3.2, 5.5, 0);
+  head.castShadow = true;
+  g.add(head);
+
+  const headCloth = new THREE.Mesh(new THREE.SphereGeometry(1.52, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), blanketMat);
+  headCloth.position.set(3.15, 5.85, 0);
+  g.add(headCloth);
+
+  // Broad flapping stone ears
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(1.25, 10, 8), stoneMat);
+    ear.scale.set(0.32, 1.12, 0.9);
+    ear.position.set(2.55, 5.45, side * 1.48);
+    ear.rotation.y = side * 0.35;
+    g.add(ear);
+
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 6), eyeMat);
+    eye.position.set(4.15, 5.75, side * 0.95);
+    g.add(eye);
+  }
+
+  // Sweeping raised curved trunk (iconic silhouette!)
+  const trunkCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(4.5, 5.2, 0),
+    new THREE.Vector3(5.6, 5.35, 0),
+    new THREE.Vector3(6.8, 5.95, 0),
+    new THREE.Vector3(7.6, 6.8, 0),
+  ]);
+  const trunk = new THREE.Mesh(new THREE.TubeGeometry(trunkCurve, 14, 0.42, 8, false), stoneMat);
+  trunk.castShadow = true;
+  g.add(trunk);
+
+  // Twin curved bronze-ivory tusks
+  for (const side of [-1, 1]) {
+    const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.18, 2.2, 7), tuskMat);
+    tusk.position.set(5.2, 4.4, side * 0.72);
+    tusk.rotation.z = -1.18;
+    tusk.rotation.y = side * 0.14;
+    g.add(tusk);
+  }
+
+  return g;
+}
+
+/** Lush gnarled jungle tree with sweeping moss-green canopy */
+export function createJungleTree(textures: TempleTextures, scale = 1): THREE.Group {
   const tree = new THREE.Group();
   tree.scale.setScalar(scale);
 
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4c30', roughness: 0.95 });
-  const leafDarkMat = new THREE.MeshStandardMaterial({
+  const barkMat = new THREE.MeshStandardMaterial({ color: '#4f4634', roughness: 0.95 });
+  const leafDark = new THREE.MeshStandardMaterial({
     map: textures.foliage,
-    color: '#3f8c35',
+    color: '#346920',
+    roughness: 0.85,
+  });
+  const leafBright = new THREE.MeshStandardMaterial({
+    map: textures.foliage,
+    color: '#5a9430',
     roughness: 0.78,
-    side: THREE.DoubleSide,
-  });
-  const leafBrightMat = new THREE.MeshStandardMaterial({
-    color: '#63b846',
-    roughness: 0.72,
-    side: THREE.DoubleSide,
   });
 
-  const segs = 4;
-  let y = 0;
-  let x = 0;
-  for (let i = 0; i < segs; i++) {
-    const seg = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28 - i * 0.035, 0.38 - i * 0.035, 1.85, 7),
-      trunkMat,
-    );
-    seg.position.set(x, y + 0.92, 0);
-    seg.rotation.z = (i - 1.2) * 0.06;
-    tree.add(seg);
-    y += 1.65;
-    x -= 0.1 * i;
-  }
+  // Thick gnarled banyan trunk
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.95, 9.5, 8), barkMat);
+  trunk.position.y = 4.7;
+  tree.add(trunk);
 
-  // Lush layered jungle canopy crown
-  const crown = new THREE.Group();
-  crown.position.set(x, y + 0.25, 0);
-  tree.add(crown);
-
-  // Inner fluffy green tufts so crown looks full from every angle
-  const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(1.15, 0), leafDarkMat);
-  tuft.scale.set(1.2, 0.65, 1.2);
-  tuft.position.y = 0.15;
-  crown.add(tuft);
-
-  for (let i = 0; i < 7; i++) {
-    const angle = (i / 7) * Math.PI * 2;
-    const frondGroup = new THREE.Group();
-    frondGroup.rotation.y = angle;
-    const blade = new THREE.Mesh(
-      new THREE.ConeGeometry(0.72, 3.3, 4),
-      i % 2 === 0 ? leafBrightMat : leafDarkMat,
-    );
-    blade.scale.set(1.0, 1.0, 0.22);
-    blade.rotation.x = Math.PI * 0.62;
-    blade.position.set(0, -0.32, 1.65);
-    frondGroup.add(blade);
-    crown.add(frondGroup);
-  }
+  // Broad multi-cluster overhead leafy canopy
+  const offsets: Array<[number, number, number, number]> = [
+    [0, 9.6, 0, 3.1],
+    [-2.4, 8.8, 1.2, 2.3],
+    [2.5, 9.0, -0.9, 2.4],
+    [0.8, 10.6, 1.6, 2.2],
+  ];
+  offsets.forEach(([x, y, z, r], i) => {
+    const blob = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), i % 2 === 0 ? leafDark : leafBright);
+    blob.scale.set(1.25, 0.65, 1.15);
+    blob.position.set(x, y, z);
+    tree.add(blob);
+  });
 
   return tree;
 }
 
+/** Lush sunlit grass tuft sprouting along mossy stone seams */
+export function createGrassTuft(): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: '#4d7c24', roughness: 0.88, side: THREE.DoubleSide });
+  for (let i = 0; i < 5; i++) {
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.52 + (i % 2) * 0.16, 4), mat);
+    const angle = (i / 5) * Math.PI * 2;
+    blade.position.set(Math.cos(angle) * 0.08, 0.24, Math.sin(angle) * 0.08);
+    blade.rotation.z = Math.cos(angle) * 0.35;
+    blade.rotation.x = Math.sin(angle) * 0.35;
+    g.add(blade);
+  }
+  return g;
+}
+
+/** Colossal jungle canopy horizon ring: giant banyan trunks, sunlit misty ridge & stone temple silhouettes */
 export function createHorizonRing(textures: TempleTextures): THREE.Group {
   const ring = new THREE.Group();
-  const zigguratMat = new THREE.MeshStandardMaterial({
-    map: textures.mossStone,
-    color: '#9b9178',
-    roughness: 0.88,
-  });
-  const cliffRockMat = new THREE.MeshStandardMaterial({
-    map: textures.stoneSide,
-    color: '#6b7768',
-    roughness: 0.94,
-    flatShading: true,
-  });
-  const grassCapMat = new THREE.MeshStandardMaterial({
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#4b4933', roughness: 0.96 });
+  const canopyMat = new THREE.MeshStandardMaterial({
     map: textures.foliage,
-    color: '#4f9e3a',
-    roughness: 0.85,
-    flatShading: true,
+    color: '#3c6826',
+    roughness: 0.92,
   });
-  const waterfallMat = new THREE.MeshBasicMaterial({
-    color: '#9ee8ff',
-    transparent: true,
-    opacity: 0.82,
-    side: THREE.DoubleSide,
-  });
-  const cloudMat = new THREE.MeshBasicMaterial({
-    color: '#eef8fc',
-    transparent: true,
-    opacity: 0.58,
+  const templeMat = new THREE.MeshStandardMaterial({
+    map: textures.mossStone,
+    color: '#8f8b6d',
+    roughness: 0.9,
   });
 
-  // Dramatic sky-high Temple Run 2 jagged rocky cliff peaks with lush moss caps & waterfalls!
-  for (let i = 0; i < 16; i++) {
-    const angle = (i / 16) * Math.PI * 2;
-    const dist = 92 + (i % 3) * 18;
-    const h = 42 + (i % 4) * 14;
-    const r = 18 + (i % 3) * 6;
-    const spire = new THREE.Group();
+  // Ring of colossal ancient jungle tree trunks fading into golden sunlit mist
+  for (let i = 0; i < 18; i++) {
+    const angle = (i / 18) * Math.PI * 2;
+    const dist = 62 + (i % 3) * 14;
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 5.2, 48, 7), trunkMat);
+    trunk.position.set(Math.cos(angle) * dist, 12, Math.sin(angle) * dist);
+    ring.add(trunk);
 
-    const rock = new THREE.Mesh(new THREE.ConeGeometry(r * 1.15, h, 7), cliffRockMat);
-    rock.position.y = h * 0.28 - 22;
-    rock.scale.set(1.15, 1, 0.95);
-    spire.add(rock);
-
-    const shoulder = new THREE.Mesh(new THREE.ConeGeometry(r * 0.72, h * 0.65, 6), cliffRockMat);
-    shoulder.position.set(r * 0.45, h * 0.14 - 22, 0);
-    spire.add(shoulder);
-
-    const mossPeak = new THREE.Mesh(new THREE.ConeGeometry(r * 0.68, h * 0.34, 7), grassCapMat);
-    mossPeak.position.y = h * 0.62 - 22;
-    spire.add(mossPeak);
-
-    // Every 3rd peak gets a shimmering turquoise waterfall plunging into the clouds!
-    if (i % 3 === 1) {
-      const fall = new THREE.Mesh(new THREE.PlaneGeometry(3.8, h * 0.72), waterfallMat);
-      fall.position.set(0, h * 0.18 - 22, r * 0.55);
-      spire.add(fall);
-    }
-
-    spire.position.set(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
-    spire.lookAt(0, 0, 0);
-    ring.add(spire);
+    const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(16 + (i % 3) * 4, 1), canopyMat);
+    crown.scale.set(1.4, 0.55, 1.3);
+    crown.position.set(Math.cos(angle) * dist, 34, Math.sin(angle) * dist);
+    ring.add(crown);
   }
 
-  // Towering ancient sunlit stepped Mayan temples firmly seated in the mist!
+  // Towering carved Indian jungle temple sanctuaries overlooking the mist
   for (let i = 0; i < 4; i++) {
-    const angle = i * (Math.PI / 2) + 0.48;
-    const dist = 102;
-    const temple = new THREE.Group();
-    for (let tier = 0; tier < 5; tier++) {
-      const size = 34 - tier * 5.6;
-      const block = new THREE.Mesh(new THREE.BoxGeometry(size, 6.0, size), zigguratMat);
-      block.position.y = tier * 5.8;
-      temple.add(block);
+    const angle = i * (Math.PI / 2) + 0.42;
+    const dist = 78;
+    const shrine = new THREE.Group();
+    for (let t = 0; t < 4; t++) {
+      const sz = 22 - t * 4.2;
+      const tier = new THREE.Mesh(new THREE.BoxGeometry(sz, 6.5, sz), templeMat);
+      tier.position.y = t * 6.5 - 6;
+      shrine.add(tier);
     }
-    const sanctuary = new THREE.Mesh(new THREE.BoxGeometry(7.2, 5.5, 7.2), zigguratMat);
-    sanctuary.position.y = 30.5;
-    temple.add(sanctuary);
-    const goldSpire = new THREE.Mesh(
-      new THREE.OctahedronGeometry(2.1, 0),
-      new THREE.MeshStandardMaterial({ color: '#ffd15c', emissive: '#d97706', emissiveIntensity: 0.5 }),
-    );
-    goldSpire.position.y = 36.2;
-    temple.add(goldSpire);
-    temple.position.set(Math.cos(angle) * dist, -20, Math.sin(angle) * dist);
-    temple.rotation.y = angle;
-    ring.add(temple);
-  }
-
-  // Fluffy floating cloud puffs ringing the deep chasm beneath the cliffs
-  for (let i = 0; i < 20; i++) {
-    const angle = (i / 20) * Math.PI * 2;
-    const dist = 38 + (i % 4) * 16;
-    const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(9 + (i % 3) * 4, 1), cloudMat);
-    puff.scale.set(2.2, 0.48, 1.5);
-    puff.position.set(Math.cos(angle) * dist, -18 + (i % 3) * 2.5, Math.sin(angle) * dist);
-    ring.add(puff);
+    shrine.position.set(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
+    shrine.rotation.y = angle;
+    ring.add(shrine);
   }
 
   return ring;
@@ -451,28 +595,28 @@ export function createHorizonRing(textures: TempleTextures): THREE.Group {
 
 export function createBrazier(): THREE.Group {
   const g = new THREE.Group();
-  const bowlMat = new THREE.MeshStandardMaterial({ color: '#3b332b', roughness: 0.8, metalness: 0.3 });
-  const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.9, 6), bowlMat);
-  ped.position.y = 0.45;
+  const bowlMat = new THREE.MeshStandardMaterial({ color: '#474334', roughness: 0.85, metalness: 0.25 });
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 0.85, 8), bowlMat);
+  ped.position.y = 0.42;
   g.add(ped);
 
-  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.28, 0.35, 6), bowlMat);
-  bowl.position.y = 1.05;
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.28, 0.3, 8), bowlMat);
+  bowl.position.y = 0.98;
   g.add(bowl);
 
   const flame = new THREE.Mesh(
-    new THREE.ConeGeometry(0.34, 0.9, 6),
-    new THREE.MeshBasicMaterial({ color: '#ff8a1f' }),
+    new THREE.ConeGeometry(0.3, 0.82, 6),
+    new THREE.MeshBasicMaterial({ color: '#ff921f' }),
   );
-  flame.position.y = 1.55;
+  flame.position.y = 1.48;
   flame.name = 'flame';
   g.add(flame);
 
   const inner = new THREE.Mesh(
-    new THREE.ConeGeometry(0.18, 0.55, 6),
+    new THREE.ConeGeometry(0.16, 0.5, 6),
     new THREE.MeshBasicMaterial({ color: '#fff3a1' }),
   );
-  inner.position.y = 1.45;
+  inner.position.y = 1.38;
   inner.name = 'flameInner';
   g.add(inner);
 
@@ -481,32 +625,31 @@ export function createBrazier(): THREE.Group {
 
 export function createPowerUpMesh(type: PowerUpType): THREE.Group {
   const g = new THREE.Group();
-
   const colorMap: Record<PowerUpType, string> = {
     magnet: '#facc15',
-    shield: '#38bdf8',
+    shield: '#4ade80',
     sprint: '#fb923c',
     bonus: '#34d399',
   };
   const col = colorMap[type];
 
   const halo = new THREE.Mesh(
-    new THREE.TorusGeometry(0.62, 0.07, 8, 20),
-    new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.85 }),
+    new THREE.TorusGeometry(0.6, 0.07, 8, 20),
+    new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.88 }),
   );
   g.add(halo);
 
-  let core: THREE.Mesh;
   const mat = new THREE.MeshStandardMaterial({
     color: col,
     emissive: col,
-    emissiveIntensity: 0.7,
-    metalness: 0.65,
+    emissiveIntensity: 0.72,
+    metalness: 0.6,
     roughness: 0.2,
   });
 
+  let core: THREE.Mesh;
   if (type === 'magnet') {
-    core = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.1, 8, 16, Math.PI * 1.25), mat);
+    core = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.095, 8, 16, Math.PI * 1.25), mat);
     core.rotation.z = Math.PI * 0.85;
   } else if (type === 'shield') {
     core = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), mat);
@@ -517,6 +660,5 @@ export function createPowerUpMesh(type: PowerUpType): THREE.Group {
     core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.36, 0), mat);
   }
   g.add(core);
-
   return g;
 }

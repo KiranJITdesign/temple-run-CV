@@ -152,10 +152,10 @@ export class TempleRunEngine {
     this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
 
-    // Scene & Temple Run 2 sunlit turquoise sky-ruin atmosphere
+    // Scene & sunlit mossy Indian jungle temple atmosphere (matching reference!)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#6fb8db');
-    this.scene.fog = new THREE.FogExp2('#88c5de', 0.0068);
+    this.scene.background = new THREE.Color('#c0c27c');
+    this.scene.fog = new THREE.FogExp2('#b5bc7c', 0.011);
 
     this.camera = new THREE.PerspectiveCamera(
       62,
@@ -178,26 +178,30 @@ export class TempleRunEngine {
     this.skyMesh = new THREE.Mesh(skyGeo, skyMat);
     this.scene.add(this.skyMesh);
 
-    // Luminous sky-chasm cloud sea below the floating temple cliffs
+    // Shimmering sunlit temple lagoon / pond water flanking the causeway below
     const mistPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(520, 520),
-      new THREE.MeshBasicMaterial({ color: '#cbe6f0', transparent: true, opacity: 0.88 }),
+      new THREE.PlaneGeometry(480, 480),
+      new THREE.MeshStandardMaterial({
+        map: this.textures.pondWater,
+        roughness: 0.22,
+        metalness: 0.35,
+      }),
     );
     mistPlane.rotation.x = -Math.PI / 2;
-    mistPlane.position.y = -21;
+    mistPlane.position.y = -3.8;
     mistPlane.name = 'jungleMist';
     this.scene.add(mistPlane);
 
-    // Distant rocky cliff spires, waterfalls & ancient stepped ziggurats
+    // Colossal jungle trunks, canopy crowns & carved temple sanctuaries
     const horizon = createHorizonRing(this.textures);
     horizon.name = 'horizonRing';
     this.scene.add(horizon);
 
-    // Crisp sunlit sky-temple lighting
-    const hemi = new THREE.HemisphereLight('#d6f2ff', '#4b7546', 1.15);
+    // Warm golden-green canopy sunlight filtering through trees
+    const hemi = new THREE.HemisphereLight('#fff5c9', '#4a6b30', 1.15);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight('#fff2cf', 2.05);
+    this.sunLight = new THREE.DirectionalLight('#fff0be', 2.1);
     this.sunLight.position.set(22, 34, 18);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);

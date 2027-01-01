@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import type { Lane, PowerUpType, TurnDirection } from '../types/game';
 import type { TempleTextures } from './textures';
-import { createBrazier, createPalmTree, createPowerUpMesh } from './models';
+import {
+  createBrazier,
+  createGrassTuft,
+  createJungleTree,
+  createLotusFinial,
+  createPowerUpMesh,
+  createStoneElephant,
+} from './models';
 
 export const TRACK_WIDTH = 6.6;
 export const LANE_WIDTH = 1.95; // lanes at -1.95, 0, +1.95
@@ -344,19 +351,22 @@ export class TrackBuilder {
       }
     }
 
-    // Scenic starting temple archway & golden braziers behind runner
+    // Scenic starting temple archway, lotus finials & iconic giant stone Temple Elephant!
     if (includeIdolTemple) {
       this.addTempleArchway(group, 1.2);
+      const ele = createStoneElephant(this.textures, 0.92);
+      ele.position.set(-10.5, -3.2, -13.5);
+      ele.rotation.y = 0.25;
+      group.add(ele);
+
       const bL = createBrazier();
-      bL.position.set(-2.95, 0.22, -3.5);
+      bL.position.set(-3.1, 0.22, -3.5);
       const bR = createBrazier();
-      bR.position.set(2.95, 0.22, -3.5);
+      bR.position.set(3.1, 0.22, -3.5);
       group.add(bL, bR);
       braziers.push(bL, bR);
-    } else {
-      // Atmospheric jungle props & temple ruins along sides
-      this.decorateSides(group, braziers, length, false);
     }
+    this.decorateSides(group, braziers, length, false);
 
     return {
       id: this.nextSegId++,
@@ -589,11 +599,31 @@ export class TrackBuilder {
       group.add(w);
     }
 
+    // Iconic carved lotus-bud finials framing the turn junction & colossal Stone Elephant!
+    for (const sx of [-size * 0.44, size * 0.44]) {
+      for (const sz of [-1.2, -size + 1.2]) {
+        const fin = createLotusFinial(this.textures, 1.05);
+        fin.position.set(sx, 0.05, sz);
+        group.add(fin);
+      }
+    }
+
+    const giantEle = createStoneElephant(this.textures, 0.95);
+    giantEle.position.set(-size * 0.5 - 3.6, -2.8, -size - 6.8);
+    giantEle.rotation.y = 0.12;
+    group.add(giantEle);
+
+    // Ornate sanctuary gate pillar standing beside the elephant (matching reference!)
+    const shrinePillar = new THREE.Mesh(new THREE.BoxGeometry(5.2, 13, 5.2), this.mossMat);
+    shrinePillar.position.set(size * 0.5 + 1.6, 5.0, -size - 5.2);
+    shrinePillar.castShadow = true;
+    group.add(shrinePillar);
+
     // Glowing corner braziers framing the turn entrance
     const b1 = createBrazier();
-    b1.position.set(-size * 0.42, 0.05, -0.8);
+    b1.position.set(-size * 0.36, 0.05, -0.9);
     const b2 = createBrazier();
-    b2.position.set(size * 0.42, 0.05, -0.8);
+    b2.position.set(size * 0.36, 0.05, -0.9);
     group.add(b1, b2);
     braziers.push(b1, b2);
 
@@ -652,12 +682,31 @@ export class TrackBuilder {
     group.add(cliff);
 
     if (withCurbs) {
+      const curbMat = new THREE.MeshStandardMaterial({
+        map: this.textures.stoneSide,
+        color: '#a3a888',
+        roughness: 0.88,
+      });
       for (const side of [-1, 1]) {
-        const curb = new THREE.Mesh(this.curbGeo, this.mossMat);
-        curb.scale.set(1, 1, len);
-        curb.position.set(side * (width * 0.5 - 0.25), 0.21, mid);
+        const curb = new THREE.Mesh(this.curbGeo, curbMat);
+        curb.scale.set(1.15, 1.15, len);
+        curb.position.set(side * (width * 0.5 - 0.25), 0.24, mid);
         curb.receiveShadow = true;
         group.add(curb);
+
+        // Rhythmic sculpted lotus-bud finials along both curbs!
+        for (let s = sStart + 2.2; s < sEnd - 1.4; s += 5.4) {
+          const fin = createLotusFinial(this.textures, 0.92);
+          fin.position.set(side * (width * 0.5 + 0.05), 0.0, -s);
+          group.add(fin);
+        }
+
+        // Tiny emerald grass tufts sprouting from mossy cracks
+        for (let s = sStart + 1.1; s < sEnd - 0.8; s += 4.3) {
+          const tuft = createGrassTuft();
+          tuft.position.set(side * (width * 0.5 - 0.85), 0.0, -s);
+          group.add(tuft);
+        }
       }
     }
   }
@@ -754,26 +803,26 @@ export class TrackBuilder {
     length: number,
     sparse: boolean,
   ): void {
-    const step = sparse ? 9 : 6.5;
-    for (let s = 3; s < length - 1; s += step) {
+    const step = sparse ? 11 : 8;
+    for (let s = 3.5; s < length - 1; s += step) {
       for (const side of [-1, 1]) {
-        const dist = 5.4 + Math.random() * 4.8;
+        const dist = 7.2 + Math.random() * 6.5;
         if (Math.random() < 0.72) {
-          const tree = createPalmTree(this.textures, 0.85 + Math.random() * 0.65);
-          tree.position.set(side * dist, -3.2 + Math.random() * 1.4, -s);
+          const tree = createJungleTree(this.textures, 0.85 + Math.random() * 0.65);
+          tree.position.set(side * dist, -3.5, -s);
           tree.rotation.y = Math.random() * Math.PI * 2;
           group.add(tree);
-        } else if (!sparse && Math.random() < 0.5) {
+        } else if (!sparse && Math.random() < 0.45) {
           const pillar = new THREE.Mesh(
-            new THREE.BoxGeometry(1.5, 3 + Math.random() * 4, 1.5),
+            new THREE.BoxGeometry(2.2, 4.5 + Math.random() * 4.5, 2.2),
             this.mossMat,
           );
-          pillar.position.set(side * (dist + 0.8), 0.2, -s);
+          pillar.position.set(side * (dist + 1.2), 0.0, -s);
           group.add(pillar);
         }
       }
     }
-    if (!sparse && Math.random() < 0.55) {
+    if (!sparse && Math.random() < 0.45) {
       const side = Math.random() < 0.5 ? -1 : 1;
       const b = createBrazier();
       b.position.set(side * 2.95, 0.42, -length * 0.5);
