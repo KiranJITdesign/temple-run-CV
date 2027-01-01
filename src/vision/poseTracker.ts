@@ -1,11 +1,17 @@
 import { FilesetResolver, PoseLandmarker, type NormalizedLandmark } from '@mediapipe/tasks-vision';
-import type { Lane, PoseActionType, PoseDebugSnapshot, VisionStatus } from '../types/game';
+import type {
+  Lane,
+  PoseActionType,
+  PoseDebugSnapshot,
+  TrackingMode,
+  VisionStatus,
+} from '../types/game';
 
 // MediaPipe Pose landmark indices
 const LM = {
   NOSE: 0,
-  LEFT_EYE: 2,
-  RIGHT_EYE: 5,
+  LEFT_EAR: 7,
+  RIGHT_EAR: 8,
   LEFT_SHOULDER: 11,
   RIGHT_SHOULDER: 12,
   LEFT_ELBOW: 13,
@@ -38,7 +44,6 @@ const SKELETON_CONNECTIONS: Array<[number, number]> = [
 interface CalibrationBaseline {
   centerX: number;
   shoulderY: number;
-  hipY: number;
   torsoHeight: number;
   shoulderWidth: number;
 }
@@ -55,19 +60,29 @@ export interface PoseTrackerOptions {
   onCalibrated?: () => void;
 }
 
-const LOCAL_WASM_PATH = '/mediapipe/wasm';
+const BASE = import.meta.env.BASE_URL || '/';
+const LOCAL_WASM_PATH = `${BASE}mediapipe/wasm`;
 const CDN_WASM_PATH = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
-const MODEL_URL =
+const LOCAL_MODEL_URL = `${BASE}mediapipe/models/pose_landmarker_lite.task`;
+const CDN_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
 export class PoseTracker {
   private landmarker: PoseLandmarker | null = null;
-  private useMotionFallback = false;
+  private trackingMode: TrackingMode = 'none';
+  private startingPromise: Promise<boolean> | null = null;
+  private detectErrorStreak = 0;
+  private lastDetectTs = 0;
+
+  // Built-in optical motion fallback state (works offline without any AI model!)
   private motionCanvas: HTMLCanvasElement | null = null;
   private prevGrayFrame: Uint8Array | null = null;
   private motionSmoothX = 0.5;
   private motionSmoothY = 0.5;
   private motionBaseX = 0.5;
+  private lastMotionIntensity = 0;
+  private motionBoxes: Array<{ x: number; y: number }> = [];
+
   private video: HTMLVideoElement | null = null;
   private overlayCanvas: HTMLCanvasElement | null = null;
   private stream: MediaStream | null = null;
@@ -83,21 +98,15 @@ export class PoseTracker {
 
   private baseline: CalibrationBaseline | null = null;
   private calibrating = false;
-  private calibrationSamples: Array<{
-    centerX: number;
-    shoulderY: number;
-    hipY: number;
-    torsoHeight: number;
-    shoulderWidth: number;
-  }> = [];
+  private calibrationSamples: CalibrationBaseline[] = [];
   private calibrationStartMs = 0;
-  private readonly calibrationDurationMs = 1500;
+  private readonly calibrationDurationMs = 1100;
+  private readonly calibrationMaxWaitMs = 2600;
 
-  // Smoothed state
+  // Smoothed pose state
   private smoothCenterX = 0.5;
-  private smoothShoulderY = 0.4;
-  private smoothHipY = 0.65;
-  private prevBodyY = 0.5;
+  private smoothShoulderY = 0.42;
+  private prevBodyY = 0.42;
   private prevFrameMs = 0;
   private smoothedVelY = 0;
   private lastLandmarks: NormalizedLandmark[] | null = null;
@@ -150,14 +159,30 @@ export class PoseTracker {
     return this.baseline !== null;
   }
 
+  public getTrackingMode(): TrackingMode {
+    return this.trackingMode;
+  }
+
   public async start(): Promise<boolean> {
     if (this.running) return true;
+    if (this.startingPromise) return this.startingPromise;
+
+    this.startingPromise = this.doStart().finally(() => {
+      this.startingPromise = null;
+    });
+    return this.startingPromise;
+  }
+
+  private async doStart(): Promise<boolean> {
     this.errorMessage = null;
+    this.detectErrorStreak = 0;
 
     try {
       this.setStatus('requesting_camera');
+      this.emitDebug(performance.now());
+
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Webcam API is unavailable in this browser.');
+        throw new Error('Webcam API is unavailable in this browser. Open on localhost or HTTPS.');
       }
 
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -172,80 +197,65 @@ export class PoseTracker {
 
       if (this.video) {
         this.video.srcObject = stream;
-        await this.video.play();
+        await this.video.play().catch(() => {});
       }
 
-      if (!this.landmarker && !this.useMotionFallback) {
+      // Load local MediaPipe PoseLandmarker (exact matching v1.5.0 WASM + bundled .task model!)
+      if (!this.landmarker && this.trackingMode !== 'motion') {
         this.setStatus('loading_model');
-        try {
-          let vision;
-          try {
-            vision = await FilesetResolver.forVisionTasks(LOCAL_WASM_PATH);
-          } catch {
-            vision = await FilesetResolver.forVisionTasks(CDN_WASM_PATH);
-          }
-
-          try {
-            this.landmarker = await PoseLandmarker.createFromOptions(vision, {
-              baseOptions: {
-                modelAssetPath: MODEL_URL,
-                delegate: 'GPU',
-              },
-              runningMode: 'VIDEO',
-              numPoses: 1,
-              minPoseDetectionConfidence: 0.48,
-              minPosePresenceConfidence: 0.48,
-              minTrackingConfidence: 0.42,
-            });
-          } catch {
-            this.landmarker = await PoseLandmarker.createFromOptions(vision, {
-              baseOptions: {
-                modelAssetPath: MODEL_URL,
-                delegate: 'CPU',
-              },
-              runningMode: 'VIDEO',
-              numPoses: 1,
-              minPoseDetectionConfidence: 0.48,
-              minPosePresenceConfidence: 0.48,
-              minTrackingConfidence: 0.42,
-            });
-          }
-        } catch (mpErr) {
-          // Gracefully fall back to built-in webcam optical motion tracking so camera play STILL works offline!
-          console.warn('MediaPipe PoseLandmarker unavailable, switching to motion tracking:', mpErr);
-          this.useMotionFallback = true;
-          this.motionCanvas = document.createElement('canvas');
-          this.motionCanvas.width = 64;
-          this.motionCanvas.height = 48;
-          this.prevGrayFrame = null;
-        }
+        this.emitDebug(performance.now());
+        await this.initPoseLandmarker();
+      } else if (this.landmarker) {
+        this.trackingMode = 'pose_ai';
       }
 
       this.running = true;
       this.lastVideoTime = -1;
+      this.lastDetectTs = 0;
       this.lastFrameTs = performance.now();
-      this.setStatus(this.baseline ? 'ready' : 'calibrating');
-      if (!this.baseline && !this.useMotionFallback) {
-        this.startCalibration();
-      } else if (this.useMotionFallback) {
-        this.baseline = { centerX: 0.5, shoulderY: 0.45, hipY: 0.7, torsoHeight: 0.25, shoulderWidth: 0.2 };
+
+      if (this.trackingMode === 'pose_ai') {
+        if (!this.baseline) {
+          this.startCalibration();
+        } else {
+          this.setStatus('ready');
+        }
+      } else {
+        this.enableMotionFallback();
+        this.baseline = {
+          centerX: 0.5,
+          shoulderY: 0.45,
+          torsoHeight: 0.25,
+          shoulderWidth: 0.2,
+        };
         this.setStatus('ready');
+        this.opts.onCalibrated?.();
       }
+
+      this.emitDebug(performance.now());
       this.loop();
       return true;
     } catch (err) {
       let msg = 'Camera access failed. Check browser permissions.';
       if (err instanceof DOMException) {
-        if (err.name === 'NotAllowedError') msg = 'Camera permission denied. Allow webcam in browser settings.';
-        else if (err.name === 'NotFoundError') msg = 'No webcam found on this device.';
-        else if (err.name === 'NotReadableError') msg = 'Webcam is already in use by another app.';
-        else msg = err.message || err.name;
+        if (err.name === 'NotAllowedError') {
+          msg = 'Camera permission denied. Allow webcam access in your browser.';
+        } else if (err.name === 'NotFoundError') {
+          msg = 'No webcam detected on this device.';
+        } else if (err.name === 'NotReadableError') {
+          msg = 'Webcam is busy in another app. Close it and retry.';
+        } else if (err.name === 'OverconstrainedError') {
+          msg = 'Could not match webcam constraints. Retry camera.';
+        } else {
+          msg = err.message || err.name;
+        }
       } else if (err instanceof Error && err.message) {
         msg = err.message;
       } else if (typeof err === 'string' && err.trim().length > 0) {
         msg = err;
       }
       this.errorMessage = msg;
+      this.trackingMode = 'none';
       this.stopStream();
       this.setStatus('error');
       this.emitDebug(performance.now());
@@ -253,11 +263,85 @@ export class PoseTracker {
     }
   }
 
+  private async initPoseLandmarker(): Promise<void> {
+    try {
+      let vision;
+      try {
+        vision = await FilesetResolver.forVisionTasks(LOCAL_WASM_PATH);
+      } catch (e) {
+        console.warn('Local MediaPipe WASM failed, trying matching v1.5.0 CDN:', e);
+        vision = await FilesetResolver.forVisionTasks(CDN_WASM_PATH);
+      }
+
+      const tryCreate = async (modelPath: string, delegate: 'GPU' | 'CPU') =>
+        PoseLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: modelPath,
+            delegate,
+          },
+          runningMode: 'VIDEO',
+          numPoses: 1,
+          minPoseDetectionConfidence: 0.42,
+          minPosePresenceConfidence: 0.42,
+          minTrackingConfidence: 0.38,
+        });
+
+      const attempts: Array<[string, 'GPU' | 'CPU']> = [
+        [LOCAL_MODEL_URL, 'GPU'],
+        [LOCAL_MODEL_URL, 'CPU'],
+        [CDN_MODEL_URL, 'GPU'],
+        [CDN_MODEL_URL, 'CPU'],
+      ];
+
+      let lastErr: unknown = null;
+      for (const [modelUrl, delegate] of attempts) {
+        try {
+          this.landmarker = await tryCreate(modelUrl, delegate);
+          this.trackingMode = 'pose_ai';
+          return;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      throw lastErr ?? new Error('Unable to initialize MediaPipe PoseLandmarker.');
+    } catch (mpErr) {
+      console.warn('MediaPipe PoseLandmarker unavailable, switching to optical motion tracking:', mpErr);
+      this.enableMotionFallback();
+    }
+  }
+
+  private enableMotionFallback(): void {
+    this.trackingMode = 'motion';
+    if (!this.motionCanvas) {
+      this.motionCanvas = document.createElement('canvas');
+      this.motionCanvas.width = 64;
+      this.motionCanvas.height = 48;
+    }
+    this.prevGrayFrame = null;
+    this.motionBoxes = [];
+  }
+
   public startCalibration(): void {
+    if (this.trackingMode === 'motion') {
+      this.motionBaseX = this.motionSmoothX || 0.5;
+      this.baseline = {
+        centerX: 0.5,
+        shoulderY: 0.45,
+        torsoHeight: 0.25,
+        shoulderWidth: 0.2,
+      };
+      this.calibrating = false;
+      this.setStatus('ready');
+      this.opts.onCalibrated?.();
+      this.emitDebug(performance.now());
+      return;
+    }
     this.calibrating = true;
     this.calibrationSamples = [];
     this.calibrationStartMs = performance.now();
     this.setStatus('calibrating');
+    this.emitDebug(performance.now());
   }
 
   public stop(): void {
@@ -268,6 +352,7 @@ export class PoseTracker {
     }
     this.stopStream();
     this.setStatus('idle');
+    this.trackingMode = this.landmarker ? 'pose_ai' : 'none';
     this.emitDebug(performance.now());
   }
 
@@ -304,7 +389,12 @@ export class PoseTracker {
     this.rafId = requestAnimationFrame(this.loop);
 
     const now = performance.now();
-    if (!this.video || this.video.readyState < 2) {
+    if (
+      !this.video ||
+      this.video.readyState < 2 ||
+      this.video.videoWidth === 0 ||
+      this.video.videoHeight === 0
+    ) {
       return;
     }
 
@@ -316,35 +406,56 @@ export class PoseTracker {
     const instantFps = 1000 / dtMs;
     this.fpsSmooth = this.fpsSmooth === 0 ? instantFps : this.fpsSmooth * 0.85 + instantFps * 0.15;
 
-    if (this.useMotionFallback) {
+    if (this.trackingMode === 'motion') {
       this.processMotionFallback(now);
       if (now - this.lastDebugEmit > 60) this.emitDebug(now);
       return;
     }
 
-    if (!this.landmarker) return;
+    if (!this.landmarker) {
+      this.enableMotionFallback();
+      return;
+    }
+
+    // Strictly monotonic integer timestamp required by MediaPipe detectForVideo!
+    const tsMs = Math.max(this.lastDetectTs + 1, Math.round(now));
+    this.lastDetectTs = tsMs;
 
     let landmarks: NormalizedLandmark[] | null = null;
     try {
-      const result = this.landmarker.detectForVideo(this.video, now);
+      const result = this.landmarker.detectForVideo(this.video, tsMs);
+      this.detectErrorStreak = 0;
       if (result.landmarks && result.landmarks.length > 0) {
         landmarks = result.landmarks[0];
       }
-    } catch {
+    } catch (err) {
+      this.detectErrorStreak += 1;
+      if (this.detectErrorStreak >= 6) {
+        console.warn('MediaPipe detectForVideo failed repeatedly; switching to motion fallback:', err);
+        this.enableMotionFallback();
+      }
+      return;
+    }
+
+    // Even if no person is detected yet, auto-complete calibration after max wait so game never hangs!
+    if (!landmarks) {
+      this.lastLandmarks = null;
+      this.confidence = 0;
+      this.jogEnergy = Math.max(0, this.jogEnergy - 0.04);
+      this.opts.onJogEnergy(this.jogEnergy);
+
+      if (this.calibrating && now - this.calibrationStartMs >= this.calibrationMaxWaitMs) {
+        this.finalizeCalibration();
+      } else if (!this.calibrating) {
+        this.setStatus('no_person');
+      }
+
+      this.drawOverlay(null, now);
+      if (now - this.lastDebugEmit > 75) this.emitDebug(now);
       return;
     }
 
     this.lastLandmarks = landmarks;
-    if (!landmarks) {
-      this.confidence = 0;
-      this.jogEnergy = Math.max(0, this.jogEnergy - 0.04);
-      this.opts.onJogEnergy(this.jogEnergy);
-      if (!this.calibrating) this.setStatus('no_person');
-      this.drawOverlay(null, now);
-      if (now - this.lastDebugEmit > 80) this.emitDebug(now);
-      return;
-    }
-
     this.processPose(landmarks, now);
     this.drawOverlay(landmarks, now);
 
@@ -352,6 +463,41 @@ export class PoseTracker {
       this.emitDebug(now);
     }
   };
+
+  private finalizeCalibration(): void {
+    if (this.calibrationSamples.length >= 2) {
+      const n = this.calibrationSamples.length;
+      const sum = this.calibrationSamples.reduce(
+        (acc, s) => ({
+          centerX: acc.centerX + s.centerX,
+          shoulderY: acc.shoulderY + s.shoulderY,
+          torsoHeight: acc.torsoHeight + s.torsoHeight,
+          shoulderWidth: acc.shoulderWidth + s.shoulderWidth,
+        }),
+        { centerX: 0, shoulderY: 0, torsoHeight: 0, shoulderWidth: 0 },
+      );
+      this.baseline = {
+        centerX: sum.centerX / n,
+        shoulderY: sum.shoulderY / n,
+        torsoHeight: Math.max(0.14, sum.torsoHeight / n),
+        shoulderWidth: Math.max(0.1, sum.shoulderWidth / n),
+      };
+    } else {
+      // Safe laptop-camera neutral default so game never gets stuck!
+      this.baseline = {
+        centerX: 0.5,
+        shoulderY: 0.44,
+        torsoHeight: 0.28,
+        shoulderWidth: 0.24,
+      };
+    }
+    this.smoothCenterX = this.baseline.centerX;
+    this.smoothShoulderY = this.baseline.shoulderY;
+    this.prevBodyY = this.baseline.shoulderY;
+    this.calibrating = false;
+    this.setStatus('ready');
+    this.opts.onCalibrated?.();
+  }
 
   private processMotionFallback(now: number): void {
     if (!this.video || !this.motionCanvas) return;
@@ -379,6 +525,7 @@ export class PoseTracker {
     let bottomMotion = 0;
     let leftMotion = 0;
     let rightMotion = 0;
+    const hot: Array<{ x: number; y: number }> = [];
 
     for (let y = 0; y < mh; y++) {
       for (let x = 0; x < mw; x++) {
@@ -389,40 +536,48 @@ export class PoseTracker {
           sumW += diff;
           sumX += sx * diff;
           sumY += y * diff;
-          if (y < mh * 0.32) topMotion += diff;
-          if (y > mh * 0.65) bottomMotion += diff;
-          if (sx < mw * 0.25) leftMotion += diff;
-          if (sx > mw * 0.75) rightMotion += diff;
+          if (y < mh * 0.34) topMotion += diff;
+          if (y > mh * 0.64) bottomMotion += diff;
+          if (sx < mw * 0.28) leftMotion += diff;
+          if (sx > mw * 0.72) rightMotion += diff;
+          if (x % 4 === 0 && y % 4 === 0 && diff > 32) {
+            hot.push({ x: sx / mw, y: y / mh });
+          }
         }
       }
     }
     this.prevGrayFrame = gray;
+    this.motionBoxes = hot.slice(0, 48);
 
     const sens = Math.max(0.55, Math.min(1.8, this.opts.sensitivity));
     const motionLevel = sumW / (mw * mh * 14);
-    this.jogEnergy = this.jogEnergy * 0.84 + Math.min(1, motionLevel * 0.8 * sens) * 0.16;
+    this.lastMotionIntensity = Math.min(1, motionLevel);
+    this.jogEnergy = this.jogEnergy * 0.84 + Math.min(1, motionLevel * 0.9 * sens) * 0.16;
     this.opts.onJogEnergy(this.jogEnergy);
 
-    if (sumW > 1800) {
+    if (sumW > 1400) {
       const cx = sumX / sumW / mw;
       const cy = sumY / sumW / mh;
-      this.motionSmoothX += (cx - this.motionSmoothX) * 0.35;
-      this.motionSmoothY += (cy - this.motionSmoothY) * 0.35;
-      this.confidence = Math.min(1, motionLevel * 0.9);
+      this.motionSmoothX += (cx - this.motionSmoothX) * 0.38;
+      this.motionSmoothY += (cy - this.motionSmoothY) * 0.38;
+      this.confidence = Math.min(1, motionLevel * 1.1);
 
       const dx = this.motionSmoothX - this.motionBaseX;
-      const laneThresh = 0.12 / sens;
+      const laneThresh = 0.11 / sens;
       const nextLane: Lane = dx < -laneThresh ? -1 : dx > laneThresh ? 1 : 0;
       if (nextLane !== this.currentLane) {
         this.currentLane = nextLane;
         this.opts.onLaneChange(nextLane);
+        if (nextLane === -1) this.fireAction('LANE_LEFT', now);
+        else if (nextLane === 1) this.fireAction('LANE_RIGHT', now);
+        else this.fireAction('LANE_CENTER', now);
       }
 
-      if (topMotion > bottomMotion * 1.45 && topMotion > 18000 / sens && now - this.lastJumpAt > 620) {
+      if (topMotion > bottomMotion * 1.4 && topMotion > 15000 / sens && now - this.lastJumpAt > 600) {
         this.lastJumpAt = now;
         this.isJumping = true;
         this.fireAction('JUMP', now);
-      } else if (bottomMotion > topMotion * 1.65 && bottomMotion > 20000 / sens && now - this.lastSlideAt > 620) {
+      } else if (bottomMotion > topMotion * 1.55 && bottomMotion > 17000 / sens && now - this.lastSlideAt > 600) {
         this.lastSlideAt = now;
         this.isCrouching = true;
         this.fireAction('SLIDE', now);
@@ -431,13 +586,26 @@ export class PoseTracker {
         this.isCrouching = false;
       }
 
-      if (leftMotion > rightMotion * 1.9 && leftMotion > 16000 / sens && now - this.lastTurnLeftAt > 650) {
+      if (leftMotion > rightMotion * 1.75 && leftMotion > 14000 / sens && now - this.lastTurnLeftAt > 620) {
         this.lastTurnLeftAt = now;
+        this.leftArmRaised = true;
         this.fireAction('TURN_LEFT', now);
-      } else if (rightMotion > leftMotion * 1.9 && rightMotion > 16000 / sens && now - this.lastTurnRightAt > 650) {
-        this.lastTurnRightAt = now;
-        this.fireAction('TURN_RIGHT', now);
+      } else {
+        this.leftArmRaised = false;
       }
+
+      if (rightMotion > leftMotion * 1.75 && rightMotion > 14000 / sens && now - this.lastTurnRightAt > 620) {
+        this.lastTurnRightAt = now;
+        this.rightArmRaised = true;
+        this.fireAction('TURN_RIGHT', now);
+      } else {
+        this.rightArmRaised = false;
+      }
+    } else {
+      this.leftArmRaised = false;
+      this.rightArmRaised = false;
+      this.isJumping = false;
+      this.isCrouching = false;
     }
 
     this.drawOverlay(null, now);
@@ -453,59 +621,42 @@ export class PoseTracker {
     const rw = lm[LM.RIGHT_WRIST];
     const nose = lm[LM.NOSE];
 
-    const visValues = [ls.visibility ?? 0.5, rs.visibility ?? 0.5, lh.visibility ?? 0.5, rh.visibility ?? 0.5];
-    this.confidence = visValues.reduce((a, b) => a + b, 0) / visValues.length;
+    // Weight shoulder visibility primarily so laptop upper-body framing works effortlessly!
+    const shoulderVis = ((ls.visibility ?? 0.6) + (rs.visibility ?? 0.6)) * 0.5;
+    const hipVisible = (lh.visibility ?? 0) > 0.35 && (rh.visibility ?? 0) > 0.35;
+    this.confidence = shoulderVis;
 
-    const hipVisible = (lh.visibility ?? 0.5) > 0.35 && (rh.visibility ?? 0.5) > 0.35;
     const rawShoulderX = (ls.x + rs.x) * 0.5;
     const rawShoulderY = (ls.y + rs.y) * 0.5;
     const rawHipX = hipVisible ? (lh.x + rh.x) * 0.5 : rawShoulderX;
-    const rawHipY = hipVisible ? (lh.y + rh.y) * 0.5 : rawShoulderY + 0.25;
+    const rawHipY = hipVisible ? (lh.y + rh.y) * 0.5 : rawShoulderY + Math.max(0.16, Math.abs(ls.x - rs.x) * 1.35);
+
     const shoulderWidth = Math.max(0.08, Math.abs(ls.x - rs.x));
-    const torsoHeight = Math.max(0.12, Math.abs(rawHipY - rawShoulderY));
+    // Upper-body friendly scale: if hips are off-frame, scale proportionally to shoulder width!
+    const torsoHeight = hipVisible
+      ? Math.max(0.12, Math.abs(rawHipY - rawShoulderY))
+      : Math.max(0.14, shoulderWidth * 1.35);
 
-    // Mirror X coordinate so leaning player's right moves right on screen
-    const centerXRaw = this.opts.mirror ? 1 - (rawShoulderX * 0.65 + rawHipX * 0.35) : rawShoulderX * 0.65 + rawHipX * 0.35;
+    // Horizontal screen center X (mirrored if selfie view is enabled!)
+    const bodyXRaw = hipVisible ? rawShoulderX * 0.72 + rawHipX * 0.28 : rawShoulderX * 0.75 + nose.x * 0.25;
+    const centerXRaw = this.opts.mirror ? 1 - bodyXRaw : bodyXRaw;
 
-    // Collect calibration samples
+    // Collect calibration samples (no longer blocked when hips are below laptop frame!)
     if (this.calibrating) {
-      if (this.confidence > 0.38) {
+      if (shoulderVis > 0.32) {
         this.calibrationSamples.push({
           centerX: centerXRaw,
           shoulderY: rawShoulderY,
-          hipY: rawHipY,
           torsoHeight,
           shoulderWidth,
         });
       }
+      const elapsed = now - this.calibrationStartMs;
       if (
-        now - this.calibrationStartMs >= this.calibrationDurationMs &&
-        this.calibrationSamples.length >= 6
+        (elapsed >= this.calibrationDurationMs && this.calibrationSamples.length >= 4) ||
+        elapsed >= this.calibrationMaxWaitMs
       ) {
-        const n = this.calibrationSamples.length;
-        const sum = this.calibrationSamples.reduce(
-          (acc, s) => ({
-            centerX: acc.centerX + s.centerX,
-            shoulderY: acc.shoulderY + s.shoulderY,
-            hipY: acc.hipY + s.hipY,
-            torsoHeight: acc.torsoHeight + s.torsoHeight,
-            shoulderWidth: acc.shoulderWidth + s.shoulderWidth,
-          }),
-          { centerX: 0, shoulderY: 0, hipY: 0, torsoHeight: 0, shoulderWidth: 0 },
-        );
-        this.baseline = {
-          centerX: sum.centerX / n,
-          shoulderY: sum.shoulderY / n,
-          hipY: sum.hipY / n,
-          torsoHeight: Math.max(0.14, sum.torsoHeight / n),
-          shoulderWidth: Math.max(0.1, sum.shoulderWidth / n),
-        };
-        this.smoothCenterX = this.baseline.centerX;
-        this.smoothShoulderY = this.baseline.shoulderY;
-        this.smoothHipY = this.baseline.hipY;
-        this.calibrating = false;
-        this.setStatus('ready');
-        this.opts.onCalibrated?.();
+        this.finalizeCalibration();
       }
       return;
     }
@@ -517,32 +668,31 @@ export class PoseTracker {
 
     this.setStatus('ready');
 
-    // EMA smoothing
-    const alpha = 0.42;
+    // Responsive EMA smoothing
+    const alpha = 0.46;
     this.smoothCenterX += (centerXRaw - this.smoothCenterX) * alpha;
     this.smoothShoulderY += (rawShoulderY - this.smoothShoulderY) * alpha;
-    this.smoothHipY += (rawHipY - this.smoothHipY) * alpha;
 
     const sens = Math.max(0.55, Math.min(1.8, this.opts.sensitivity));
     const scaleY = this.baseline.torsoHeight;
 
-    // Positive bodyDeltaY = moved UP (smaller image Y)
+    // Vertical delta (+ = moved UP, - = crouched/ducked DOWN)
     const bodyDeltaY = (this.baseline.shoulderY - this.smoothShoulderY) / scaleY;
     const bodyVelDt = this.prevFrameMs > 0 ? Math.max(0.016, (now - this.prevFrameMs) / 1000) : 0.033;
     const rawVelY = (this.prevBodyY - this.smoothShoulderY) / (scaleY * bodyVelDt);
-    this.smoothedVelY = this.smoothedVelY * 0.55 + rawVelY * 0.45;
+    this.smoothedVelY = this.smoothedVelY * 0.52 + rawVelY * 0.48;
     this.prevBodyY = this.smoothShoulderY;
     this.prevFrameMs = now;
 
-    // Horizontal offset relative to calibrated center (+ = screen right, - = screen left)
+    // Lane shift (LEFT / CENTER / RIGHT) relative to calibrated center
     const offsetX = this.smoothCenterX - this.baseline.centerX;
-    const laneThreshold = Math.max(0.055, (this.baseline.shoulderWidth * 0.42) / sens);
+    const laneThreshold = Math.max(0.048, (this.baseline.shoulderWidth * 0.36) / sens);
 
     let newLane: Lane = 0;
     if (offsetX < -laneThreshold) newLane = -1;
     else if (offsetX > laneThreshold) newLane = 1;
-    else if (this.currentLane === -1 && offsetX < -laneThreshold * 0.62) newLane = -1;
-    else if (this.currentLane === 1 && offsetX > laneThreshold * 0.62) newLane = 1;
+    else if (this.currentLane === -1 && offsetX < -laneThreshold * 0.6) newLane = -1;
+    else if (this.currentLane === 1 && offsetX > laneThreshold * 0.6) newLane = 1;
 
     if (newLane !== this.currentLane) {
       this.currentLane = newLane;
@@ -552,58 +702,60 @@ export class PoseTracker {
       else this.fireAction('LANE_CENTER', now);
     }
 
-    // Arm raise detection (in screen-mirrored space!)
-    // MediaPipe's LEFT_WRIST is the user's anatomical left hand.
-    // When mirrored (selfie view), raising anatomical RIGHT arm appears on the RIGHT side of screen.
-    // Wait: let's check both anatomical wrist relative to its own shoulder/nose AND side extension!
-    const wristLScreenX = this.opts.mirror ? 1 - lw.x : lw.x;
-    const wristRScreenX = this.opts.mirror ? 1 - rw.x : rw.x;
-    const shLScreenX = this.opts.mirror ? 1 - ls.x : ls.x;
-    const shRScreenX = this.opts.mirror ? 1 - rs.x : rs.x;
+    // Bug-free screen-space arm extension detection (works correctly whether mirrored OR raw!)
+    const screenX = (x: number) => (this.opts.mirror ? 1 - x : x);
+    const bodyScreenX = screenX(rawShoulderX);
+    const wLSx = screenX(lw.x);
+    const wRSx = screenX(rw.x);
+    const wristLVis = (lw.visibility ?? 0.5) > 0.3;
+    const wristRVis = (rw.visibility ?? 0.5) > 0.3;
+    const armReach = Math.max(0.11, (this.baseline.shoulderWidth * 0.92) / sens);
 
-    // User's hand on the LEFT half of mirrored screen vs RIGHT half of mirrored screen
-    const leftSideRaised =
-      (wristLScreenX < shLScreenX - 0.11 / sens && Math.abs(lw.y - ls.y) < scaleY * 0.72) ||
-      (wristRScreenX < shRScreenX - 0.14 / sens && Math.abs(rw.y - rs.y) < scaleY * 0.68);
-    const rightSideRaised =
-      (wristRScreenX > shRScreenX + 0.11 / sens && Math.abs(rw.y - rs.y) < scaleY * 0.72) ||
-      (wristLScreenX > shLScreenX + 0.14 / sens && Math.abs(lw.y - ls.y) < scaleY * 0.68);
+    // Either wrist visibly extended out to the LEFT or RIGHT of torso & above waist
+    const handLeftOut =
+      (wristLVis && wLSx < bodyScreenX - armReach && lw.y < rawHipY) ||
+      (wristRVis && wRSx < bodyScreenX - armReach && rw.y < rawHipY);
+    const handRightOut =
+      (wristRVis && wRSx > bodyScreenX + armReach && rw.y < rawHipY) ||
+      (wristLVis && wLSx > bodyScreenX + armReach && lw.y < rawHipY);
 
+    const headRefY = Math.min(ls.y, rs.y, nose.y + 0.02);
     const bothHandsOverhead =
-      lw.y < Math.min(ls.y, nose.y) - 0.04 &&
-      rw.y < Math.min(rs.y, nose.y) - 0.04;
+      wristLVis &&
+      wristRVis &&
+      lw.y < headRefY - 0.03 &&
+      rw.y < headRefY - 0.03;
 
-    // Remember: screen left vs screen right!
-    // In selfie mirrored view: raising user's LEFT arm puts it on the LEFT side of screen (smaller mirrored x)
-    this.leftArmRaised = this.opts.mirror ? leftSideRaised : rightSideRaised;
-    this.rightArmRaised = this.opts.mirror ? rightSideRaised : leftSideRaised;
+    this.leftArmRaised = handLeftOut && !bothHandsOverhead;
+    this.rightArmRaised = handRightOut && !bothHandsOverhead;
     this.bothHandsUp = bothHandsOverhead;
 
-    // Detect Resurrect / Jump (both hands up OR upward body hop)
-    const jumpDispThresh = 0.16 / sens;
-    const jumpVelThresh = 1.45 / sens;
-    const jumpTriggered =
-      (bodyDeltaY > jumpDispThresh && this.smoothedVelY > jumpVelThresh * 0.55) ||
-      this.smoothedVelY > jumpVelThresh ||
-      (this.opts.handsUpJump && bothHandsOverhead);
-
+    // Resurrect (both hands raised during Save Me countdown)
     if (bothHandsOverhead && now - this.lastResurrectAt > 900) {
       this.lastResurrectAt = now;
       this.opts.onAction('RESURRECT');
     }
 
-    if (jumpTriggered && now - this.lastJumpAt > 560) {
+    // Jump detection (hop / upward shoulder bounce OR both hands overhead when assist is ON)
+    const jumpDispThresh = 0.14 / sens;
+    const jumpVelThresh = 1.28 / sens;
+    const jumpTriggered =
+      (bodyDeltaY > jumpDispThresh && this.smoothedVelY > jumpVelThresh * 0.5) ||
+      this.smoothedVelY > jumpVelThresh ||
+      (this.opts.handsUpJump && bothHandsOverhead);
+
+    if (jumpTriggered && now - this.lastJumpAt > 540) {
       this.isJumping = true;
       this.lastJumpAt = now;
       this.fireAction('JUMP', now);
-    } else if (bodyDeltaY < jumpDispThresh * 0.55 && !bothHandsOverhead) {
+    } else if (bodyDeltaY < jumpDispThresh * 0.5 && !bothHandsOverhead) {
       this.isJumping = false;
     }
 
-    // Detect Slide / Crouch (body drops down below calibrated baseline)
-    const crouchThresh = -0.22 / sens;
+    // Slide / Duck detection (upper body dips down below neutral baseline)
+    const crouchThresh = -0.19 / sens;
     if (bodyDeltaY < crouchThresh && !bothHandsOverhead) {
-      if (!this.isCrouching && now - this.lastSlideAt > 540) {
+      if (!this.isCrouching && now - this.lastSlideAt > 520) {
         this.isCrouching = true;
         this.lastSlideAt = now;
         this.fireAction('SLIDE', now);
@@ -612,20 +764,20 @@ export class PoseTracker {
       this.isCrouching = false;
     }
 
-    // Detect 90° Turn gestures (extended arm OR strong sharp lean)
-    const turnLeanThresh = laneThreshold * 1.95;
+    // Turn 90° gestures (arm extended left/right OR strong lean beyond turn threshold!)
+    const turnLeanThresh = laneThreshold * 1.85;
     const wantTurnLeft = !bothHandsOverhead && (this.leftArmRaised || offsetX < -turnLeanThresh);
     const wantTurnRight = !bothHandsOverhead && (this.rightArmRaised || offsetX > turnLeanThresh);
 
-    if (wantTurnLeft && !wantTurnRight && now - this.lastTurnLeftAt > 520) {
+    if (wantTurnLeft && !wantTurnRight && now - this.lastTurnLeftAt > 500) {
       this.lastTurnLeftAt = now;
       this.fireAction('TURN_LEFT', now);
-    } else if (wantTurnRight && !wantTurnLeft && now - this.lastTurnRightAt > 520) {
+    } else if (wantTurnRight && !wantTurnLeft && now - this.lastTurnRightAt > 500) {
       this.lastTurnRightAt = now;
       this.fireAction('TURN_RIGHT', now);
     }
 
-    // Jog-in-place energy detector (vertical oscillation in last 1.2s)
+    // Jog-in-place energy detector (vertical shoulder oscillation over last 1.2s)
     this.bobHistory.push({ t: now, y: rawShoulderY });
     while (this.bobHistory.length > 0 && now - this.bobHistory[0].t > 1200) {
       this.bobHistory.shift();
@@ -635,9 +787,9 @@ export class PoseTracker {
       for (let i = 1; i < this.bobHistory.length; i++) {
         totalTravel += Math.abs(this.bobHistory[i].y - this.bobHistory[i - 1].y);
       }
-      const normalizedTravel = totalTravel / (scaleY * 1.15);
-      const rawEnergy = Math.max(0, Math.min(1, (normalizedTravel - 0.18) * 1.55 * sens));
-      this.jogEnergy = this.jogEnergy * 0.8 + rawEnergy * 0.2;
+      const normalizedTravel = totalTravel / (scaleY * 1.1);
+      const rawEnergy = Math.max(0, Math.min(1, (normalizedTravel - 0.16) * 1.6 * sens));
+      this.jogEnergy = this.jogEnergy * 0.78 + rawEnergy * 0.22;
       this.opts.onJogEnergy(this.jogEnergy);
 
       if (this.jogEnergy > 0.72 && now - this.lastSprintAt > 2400) {
@@ -657,25 +809,26 @@ export class PoseTracker {
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    // Draw lane zone guides if calibrated
+    // Draw lane & jump/duck threshold guides
     if (this.baseline) {
       const sens = Math.max(0.55, Math.min(1.8, this.opts.sensitivity));
-      const laneThresh = Math.max(0.055, (this.baseline.shoulderWidth * 0.42) / sens);
-      const cx = this.baseline.centerX * w;
-      const lx = (this.baseline.centerX - laneThresh) * w;
-      const rx = (this.baseline.centerX + laneThresh) * w;
+      const laneThresh =
+        this.trackingMode === 'motion'
+          ? 0.11 / sens
+          : Math.max(0.048, (this.baseline.shoulderWidth * 0.36) / sens);
+      const cx = (this.trackingMode === 'motion' ? this.motionBaseX : this.baseline.centerX) * w;
+      const lx = cx - laneThresh * w;
+      const rx = cx + laneThresh * w;
       const baseY = this.baseline.shoulderY * h;
-      const jumpY = (this.baseline.shoulderY - (0.16 / sens) * this.baseline.torsoHeight) * h;
-      const crouchY = (this.baseline.shoulderY + (0.22 / sens) * this.baseline.torsoHeight) * h;
+      const jumpY = (this.baseline.shoulderY - (0.14 / sens) * this.baseline.torsoHeight) * h;
+      const crouchY = (this.baseline.shoulderY + (0.19 / sens) * this.baseline.torsoHeight) * h;
 
-      // Active lane highlight
-      ctx.fillStyle = 'rgba(255, 209, 92, 0.12)';
+      ctx.fillStyle = 'rgba(255, 209, 92, 0.14)';
       if (this.currentLane === -1) ctx.fillRect(0, 0, lx, h);
       else if (this.currentLane === 1) ctx.fillRect(rx, 0, w - rx, h);
       else ctx.fillRect(lx, 0, rx - lx, h);
 
-      // Vertical lane dividers
-      ctx.strokeStyle = 'rgba(255, 214, 120, 0.42)';
+      ctx.strokeStyle = 'rgba(255, 214, 120, 0.48)';
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -685,36 +838,55 @@ export class PoseTracker {
       ctx.lineTo(rx, h);
       ctx.stroke();
 
-      // Jump / Crouch horizontal thresholds
-      ctx.strokeStyle = 'rgba(94, 234, 212, 0.55)';
+      ctx.strokeStyle = 'rgba(94, 234, 212, 0.6)';
       ctx.beginPath();
       ctx.moveTo(0, jumpY);
       ctx.lineTo(w, jumpY);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(251, 146, 60, 0.55)';
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.6)';
       ctx.beginPath();
       ctx.moveTo(0, crouchY);
       ctx.lineTo(w, crouchY);
       ctx.stroke();
 
-      // Neutral shoulder baseline
       ctx.setLineDash([]);
-      ctx.strokeStyle = 'rgba(134, 239, 172, 0.72)';
+      ctx.strokeStyle = 'rgba(134, 239, 172, 0.8)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(cx - 28, baseY);
-      ctx.lineTo(cx + 28, baseY);
+      ctx.moveTo(cx - 30, baseY);
+      ctx.lineTo(cx + 30, baseY);
       ctx.stroke();
     }
 
-    // Draw skeleton
+    // Draw optical motion heatmap & reticle when in motion fallback mode!
+    if (this.trackingMode === 'motion') {
+      ctx.fillStyle = 'rgba(74, 222, 128, 0.55)';
+      for (const p of this.motionBoxes) {
+        ctx.fillRect(p.x * w - 3, p.y * h - 3, 6, 6);
+      }
+      const rx = this.motionSmoothX * w;
+      const ry = this.motionSmoothY * h;
+      ctx.strokeStyle = this.lastMotionIntensity > 0.15 ? '#fde047' : '#86efac';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 14, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(rx - 20, ry);
+      ctx.lineTo(rx + 20, ry);
+      ctx.moveTo(rx, ry - 20);
+      ctx.lineTo(rx, ry + 20);
+      ctx.stroke();
+    }
+
+    // Draw MediaPipe Pose AI skeleton
     if (lm && this.opts.showSkeleton) {
       const toX = (x: number) => (this.opts.mirror ? 1 - x : x) * w;
       const toY = (y: number) => y * h;
 
       ctx.lineCap = 'round';
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.8;
       ctx.strokeStyle = this.isJumping
         ? '#5eead4'
         : this.isCrouching
@@ -731,7 +903,6 @@ export class PoseTracker {
         ctx.stroke();
       }
 
-      // Joints
       const joints = [
         LM.NOSE,
         LM.LEFT_SHOULDER,
@@ -749,11 +920,12 @@ export class PoseTracker {
         const p = lm[idx];
         if ((p.visibility ?? 0.5) < 0.25) continue;
         const isWrist = idx === LM.LEFT_WRIST || idx === LM.RIGHT_WRIST;
-        ctx.fillStyle = isWrist && (this.leftArmRaised || this.rightArmRaised || this.bothHandsUp)
-          ? '#38bdf8'
-          : '#fef08a';
+        ctx.fillStyle =
+          isWrist && (this.leftArmRaised || this.rightArmRaised || this.bothHandsUp)
+            ? '#38bdf8'
+            : '#fef08a';
         ctx.beginPath();
-        ctx.arc(toX(p.x), toY(p.y), isWrist ? 4.5 : 3.2, 0, Math.PI * 2);
+        ctx.arc(toX(p.x), toY(p.y), isWrist ? 5 : 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -775,9 +947,9 @@ export class PoseTracker {
     }
 
     // Action flash border
-    if (this.lastAction && now - this.lastActionAt < 260) {
-      const alpha = 1 - (now - this.lastActionAt) / 260;
-      ctx.strokeStyle = `rgba(253, 224, 71, ${alpha * 0.9})`;
+    if (this.lastAction && now - this.lastActionAt < 280) {
+      const alpha = 1 - (now - this.lastActionAt) / 280;
+      ctx.strokeStyle = `rgba(253, 224, 71, ${alpha * 0.92})`;
       ctx.lineWidth = 6;
       ctx.strokeRect(3, 3, w - 6, h - 6);
     }
@@ -797,12 +969,13 @@ export class PoseTracker {
 
     this.opts.onDebug({
       status: this.status,
+      trackingMode: this.trackingMode,
       errorMessage: this.errorMessage,
       confidence: this.confidence,
       fps: Math.round(this.fpsSmooth),
       calibrated: this.baseline !== null,
       calibrationProgress,
-      lastAction: now - this.lastActionAt < 850 ? this.lastAction : null,
+      lastAction: now - this.lastActionAt < 900 ? this.lastAction : null,
       lastActionAt: this.lastActionAt,
       laneEstimate: this.currentLane,
       isCrouching: this.isCrouching,

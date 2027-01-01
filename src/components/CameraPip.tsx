@@ -52,9 +52,16 @@ export const CameraPip: React.FC<CameraPipProps> = ({
           ? '#f87171'
           : '#94a3b8';
 
+  const modeBadge =
+    debug.trackingMode === 'pose_ai'
+      ? 'POSE AI'
+      : debug.trackingMode === 'motion'
+        ? 'MOTION'
+        : null;
+
   const statusText =
     debug.status === 'ready'
-      ? `LIVE · ${debug.fps} FPS`
+      ? `${modeBadge ?? 'LIVE'} · ${debug.fps} FPS`
       : debug.status === 'calibrating'
         ? 'CALIBRATING...'
         : debug.status === 'loading_model'
@@ -65,7 +72,7 @@ export const CameraPip: React.FC<CameraPipProps> = ({
               ? 'STEP INTO FRAME'
               : debug.status === 'error'
                 ? 'CAMERA OFF'
-                : 'STANDBY';
+                : 'CAMERA READY';
 
   return (
     <div className="cam-pip" aria-label="Webcam body tracking monitor">
@@ -120,11 +127,18 @@ export const CameraPip: React.FC<CameraPipProps> = ({
           <div className="cam-fallback cam-error">
             <CameraOff size={20} />
             <span>{debug.errorMessage ?? 'Camera unavailable. Check permissions.'}</span>
+            <button type="button" className="btn-cam-enable" onClick={onToggleCamera}>
+              <Camera size={13} />
+              RETRY WEBCAM
+            </button>
           </div>
         ) : !cameraActive ? (
           <div className="cam-fallback">
-            <CameraOff size={22} />
-            <span>Keyboard / Swipe Mode</span>
+            <Camera size={22} />
+            <button type="button" className="btn-cam-enable" onClick={onToggleCamera}>
+              ENABLE WEBCAM
+            </button>
+            <span className="cam-hint">Track body moves live</span>
           </div>
         ) : null}
 

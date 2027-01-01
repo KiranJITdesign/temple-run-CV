@@ -118,8 +118,11 @@ export type VisionStatus =
   | 'error'
   | 'no_person';
 
+export type TrackingMode = 'none' | 'pose_ai' | 'motion';
+
 export interface PoseDebugSnapshot {
   status: VisionStatus;
+  trackingMode: TrackingMode;
   errorMessage: string | null;
   confidence: number;
   fps: number;

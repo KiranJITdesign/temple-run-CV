@@ -422,7 +422,7 @@ export class TempleRunEngine {
   public triggerTurn(dir: 'left' | 'right'): void {
     if (this.phase !== 'playing') return;
     this.queuedTurn = dir;
-    this.queuedTurnTimer = 0.75;
+    this.queuedTurnTimer = 1.1;
 
     // Immediately check if we are already inside or very close to a turn junction
     const seg = this.segments[this.curSegIdx];

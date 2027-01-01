@@ -55,6 +55,7 @@ const INITIAL_HUD: HudSnapshot = {
 
 const INITIAL_DEBUG: PoseDebugSnapshot = {
   status: 'idle',
+  trackingMode: 'none',
   errorMessage: null,
   confidence: 0,
   fps: 0,
@@ -196,6 +197,21 @@ export function App() {
     });
     trackerRef.current = tracker;
 
+    // Auto-start webcam immediately if camera permission is already granted!
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'camera' as PermissionName })
+        .then((perm) => {
+          if (perm.state === 'granted' && trackerRef.current === tracker) {
+            setCameraActive(true);
+            void tracker.start().then((ok) => {
+              if (!ok) setCameraActive(false);
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
     return () => {
       tracker.dispose();
       engine.dispose();
@@ -329,16 +345,21 @@ export function App() {
     if (!tracker || !engine) return;
 
     setCameraActive(true);
-    engine.setPhase('calibrating');
-    const ok = await tracker.start();
-    if (!ok) {
-      // Fall back gracefully so user can immediately play!
-      setCameraActive(false);
-      engine.startNewRun(true);
-      return;
+    if (!tracker.isRunning()) {
+      engine.setPhase('calibrating');
+      const ok = await tracker.start();
+      if (!ok) {
+        setCameraActive(false);
+        // Stay on title or start gracefully while showing exact webcam error in PiP
+        engine.startNewRun(true);
+        return;
+      }
     }
     if (tracker.isCalibrated()) {
       engine.startNewRun(true);
+    } else if (hudPhaseRef.current !== 'calibrating') {
+      engine.setPhase('calibrating');
+      tracker.startCalibration();
     }
   }, []);
 
