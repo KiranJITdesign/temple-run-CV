@@ -99,6 +99,10 @@ export class PoseTracker {
   private running = false;
   private lastVideoTime = -1;
   private lastFrameTs = 0;
+  private streamStartedAt = 0;
+  private lastRealFrameAt = 0;
+  private lastPlayRetryAt = 0;
+  private triedAutoFailover = false;
   private fpsSmooth = 0;
   private lastDebugEmit = 0;
 
@@ -337,12 +341,11 @@ export class PoseTracker {
         throw new Error('Webcam API is unavailable in this browser. Open on localhost or HTTPS.');
       }
 
-      // Auto-skip disconnected virtual cameras (like "Link to Windows" / "V2025") when a real webcam exists!
-      let targetDeviceId = this.preferredDeviceId;
-      if (!targetDeviceId) {
-        const cams = await this.listCameras();
-        const realCam = cams.find((c) => !c.isVirtual && c.deviceId);
-        if (realCam) targetDeviceId = realCam.deviceId;
+      // Reset any prior file src cleanly using removeAttribute (NEVER `video.src = ''` which poisons <video> in Chrome!)
+      if (this.video) {
+        this.video.pause();
+        this.video.removeAttribute('src');
+        this.video.srcObject = null;
       }
 
       const tryGetStream = async (devId: string | null) =>
@@ -353,43 +356,62 @@ export class PoseTracker {
           audio: false,
         });
 
+      // Only pre-filter by label if permission already exposed real device labels!
+      let targetDeviceId = this.preferredDeviceId;
+      if (!targetDeviceId) {
+        const preCams = await this.listCameras();
+        if (preCams.some((c) => !c.label.startsWith('Camera '))) {
+          const realCam = preCams.find((c) => !c.isVirtual && c.deviceId);
+          if (realCam) targetDeviceId = realCam.deviceId;
+        }
+      }
+
       let stream: MediaStream;
       try {
         stream = await tryGetStream(targetDeviceId);
       } catch (firstErr) {
-        // Fallback: enumerate all cameras and pick first working hardware camera!
         if (targetDeviceId) {
           stream = await tryGetStream(null);
         } else {
           throw firstErr;
         }
       }
-      this.stream = stream;
-      this.inputSource = 'webcam';
-      const activeTrack = stream.getVideoTracks()[0];
-      this.activeCameraLabel = activeTrack?.label || 'Hardware Webcam';
 
-      // If browser gave us a virtual Link-to-Windows camera while another real webcam exists, swap automatically!
-      if (!this.preferredDeviceId && VIRTUAL_CAM_REGEX.test(this.activeCameraLabel)) {
+      // Now that permission is granted, labels are revealed! Swap off any virtual camera automatically.
+      let activeTrack = stream.getVideoTracks()[0];
+      let activeLabel = activeTrack?.label || 'Hardware Webcam';
+      if (!this.preferredDeviceId && VIRTUAL_CAM_REGEX.test(activeLabel)) {
         const cams = await this.listCameras();
-        const realCam = cams.find((c) => !c.isVirtual && c.deviceId && c.deviceId !== activeTrack?.getSettings().deviceId);
+        const activeId = activeTrack?.getSettings().deviceId;
+        const realCam = cams.find((c) => !c.isVirtual && c.deviceId && c.deviceId !== activeId);
         if (realCam) {
           try {
             const altStream = await tryGetStream(realCam.deviceId);
             stream.getTracks().forEach((t) => t.stop());
             stream = altStream;
-            this.stream = altStream;
-            this.activeCameraLabel = altStream.getVideoTracks()[0]?.label || realCam.label;
+            activeTrack = stream.getVideoTracks()[0];
+            activeLabel = activeTrack?.label || realCam.label;
           } catch {
             // Keep original stream if alternate fails
           }
         }
       }
 
+      this.stream = stream;
+      this.inputSource = 'webcam';
+      this.activeCameraLabel = activeLabel;
+      this.triedAutoFailover = false;
+
       if (this.video) {
-        this.video.src = '';
+        this.video.muted = true;
+        this.video.playsInline = true;
+        this.video.removeAttribute('src');
         this.video.srcObject = stream;
-        await this.video.play().catch(() => {});
+        try {
+          await this.video.play();
+        } catch {
+          // Will retry play() cleanly inside loop()
+        }
       }
 
       // Load local MediaPipe PoseLandmarker (exact matching v1.5.0 WASM + bundled .task model!)
@@ -401,10 +423,14 @@ export class PoseTracker {
         this.trackingMode = 'pose_ai';
       }
 
+      const startNow = performance.now();
       this.running = true;
       this.lastVideoTime = -1;
       this.lastDetectTs = 0;
-      this.lastFrameTs = performance.now();
+      this.lastFrameTs = startNow;
+      this.streamStartedAt = startNow;
+      this.lastRealFrameAt = 0;
+      this.lastPlayRetryAt = startNow;
 
       if (this.trackingMode === 'pose_ai') {
         if (!this.baseline) {
@@ -424,7 +450,8 @@ export class PoseTracker {
         this.opts.onCalibrated?.();
       }
 
-      this.emitDebug(performance.now());
+      this.emitDebug(startNow);
+      this.drawOverlay(null, startNow);
       this.loop();
       return true;
     } catch (err) {
@@ -592,19 +619,55 @@ export class PoseTracker {
     const sourceEl: HTMLVideoElement | HTMLImageElement | null = isIpCam ? this.ipCamImg : this.video;
 
     if (!isIpCam) {
-      if (
+      if (this.video && this.video.paused && this.stream && now - this.lastPlayRetryAt > 750) {
+        this.lastPlayRetryAt = now;
+        void this.video.play().catch(() => {});
+      }
+
+      const notReady =
         !this.video ||
         this.video.readyState < 2 ||
         this.video.videoWidth === 0 ||
-        this.video.videoHeight === 0
-      ) {
+        this.video.videoHeight === 0;
+      const staleFrame = !notReady && this.video!.currentTime === this.lastVideoTime;
+
+      if (notReady || staleFrame) {
+        // Never leave the user staring at a silent black "CALIBRATING..." box!
+        const waitingMs = now - (this.lastRealFrameAt || this.streamStartedAt);
+        const activeTrack = this.stream?.getVideoTracks()[0];
+        const trackEnded = activeTrack?.readyState === 'ended';
+
+        if (trackEnded || (this.inputSource === 'webcam' && waitingMs > 3800 && this.lastRealFrameAt === 0)) {
+          if (!this.triedAutoFailover && !this.preferredDeviceId) {
+            this.triedAutoFailover = true;
+            void this.tryFailoverCamera();
+            return;
+          }
+          const camName = this.activeCameraLabel || 'Webcam';
+          this.errorMessage = trackEnded
+            ? `${camName} disconnected. Pick another camera or use Phone Remote.`
+            : `${camName} sent 0 video frames. Check privacy shutter, close other camera apps, or open in Chrome/Edge.`;
+          this.setStatus('error');
+          this.drawOverlay(null, now);
+          if (now - this.lastDebugEmit > 250) this.emitDebug(now);
+          return;
+        }
+
+        // Still warming up — keep drawing calibration ring / waiting message!
+        if (now - this.lastDebugEmit > 120) {
+          this.drawOverlay(null, now);
+          this.emitDebug(now);
+        }
         return;
       }
-      if (this.video.currentTime === this.lastVideoTime) return;
-      this.lastVideoTime = this.video.currentTime;
+
+      this.lastVideoTime = this.video!.currentTime;
+      this.lastRealFrameAt = now;
     } else if (now - this.lastFrameTs < 45) {
       // Cap MJPEG frame processing to ~22fps for silky 3D rendering!
       return;
+    } else {
+      this.lastRealFrameAt = now;
     }
 
     if (!sourceEl) return;
@@ -671,6 +734,39 @@ export class PoseTracker {
       this.emitDebug(now);
     }
   };
+
+  private async tryFailoverCamera(): Promise<void> {
+    const cams = await this.listCameras();
+    const curId = this.stream?.getVideoTracks()[0]?.getSettings().deviceId;
+    const alt = cams.find((c) => !c.isVirtual && c.deviceId && c.deviceId !== curId);
+    if (!alt) {
+      this.errorMessage = `${this.activeCameraLabel || 'Webcam'} sent 0 video frames. Check shutter, close other apps, or use Phone Remote.`;
+      this.setStatus('error');
+      this.emitDebug(performance.now());
+      return;
+    }
+    try {
+      const altStream = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: alt.deviceId }, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+      if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+      this.stream = altStream;
+      this.activeCameraLabel = altStream.getVideoTracks()[0]?.label || alt.label;
+      this.streamStartedAt = performance.now();
+      this.lastRealFrameAt = 0;
+      if (this.video) {
+        this.video.removeAttribute('src');
+        this.video.srcObject = altStream;
+        await this.video.play().catch(() => {});
+      }
+      this.emitDebug(performance.now());
+    } catch {
+      this.errorMessage = `${this.activeCameraLabel || 'Webcam'} sent 0 video frames. Try Phone Remote or IP Webcam.`;
+      this.setStatus('error');
+      this.emitDebug(performance.now());
+    }
+  }
 
   private finalizeCalibration(): void {
     if (this.calibrationSamples.length >= 2) {
@@ -1149,20 +1245,30 @@ export class PoseTracker {
       }
     }
 
-    // Calibration progress ring
+    // Calibration progress ring (clearly shows waiting for camera frames vs holding still!)
     if (this.calibrating) {
-      const progress = Math.min(1, (now - this.calibrationStartMs) / this.calibrationDurationMs);
       ctx.fillStyle = 'rgba(15, 12, 8, 0.42)';
       ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(w / 2, h / 2, 28, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
-      ctx.stroke();
-      ctx.fillStyle = '#fef3c7';
-      ctx.font = 'bold 11px Outfit, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('HOLD STILL', w / 2, h / 2 + 4);
+      if (this.lastRealFrameAt === 0 && this.inputSource === 'webcam') {
+        ctx.fillStyle = '#fef3c7';
+        ctx.font = 'bold 11px Outfit, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('WAITING FOR VIDEO...', w / 2, h / 2 - 4);
+        ctx.fillStyle = 'rgba(254, 243, 199, 0.7)';
+        ctx.font = '10px Outfit, sans-serif';
+        ctx.fillText(this.activeCameraLabel || 'Connecting webcam', w / 2, h / 2 + 14);
+      } else {
+        const progress = Math.min(1, (now - this.calibrationStartMs) / this.calibrationDurationMs);
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(w / 2, h / 2, 28, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+        ctx.stroke();
+        ctx.fillStyle = '#fef3c7';
+        ctx.font = 'bold 11px Outfit, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('HOLD STILL', w / 2, h / 2 + 4);
+      }
     }
 
     // Action flash border

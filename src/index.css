@@ -596,13 +596,45 @@ button:disabled {
   right: 18px;
   bottom: 18px;
   z-index: 22;
-  width: 228px;
+  width: 256px;
   border-radius: 16px;
   overflow: hidden;
   background: var(--obsidian-900);
   border: 1px solid var(--border-gold);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(10px);
+}
+
+.cam-source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 9px;
+  background: rgba(245, 158, 11, 0.14);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.22);
+  color: var(--gold-100);
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-align: left;
+}
+
+.cam-source-bar:hover {
+  background: rgba(245, 158, 11, 0.24);
+}
+
+.cam-source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cam-source-switch {
+  flex-shrink: 0;
+  color: var(--gold-300);
+  font-weight: 800;
+  letter-spacing: 0.06em;
 }
 
 .cam-pip-header {
@@ -1584,13 +1616,22 @@ kbd {
   }
 }
 
+@media (max-width: 1080px) {
+  .title-hero {
+    margin: 24px auto auto;
+  }
+  .gesture-strip {
+    padding-right: 266px;
+  }
+}
+
 @media (max-width: 780px) {
   .gesture-strip {
     padding-right: 0;
     margin-bottom: 132px;
   }
   .cam-pip {
-    width: 170px;
+    width: 184px;
     right: 10px;
     bottom: 10px;
   }

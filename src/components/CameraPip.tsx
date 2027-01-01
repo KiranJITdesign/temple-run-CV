@@ -125,6 +125,18 @@ export const CameraPip: React.FC<CameraPipProps> = ({
         </div>
       </div>
 
+      {cameraActive && debug.activeCameraLabel && (
+        <button
+          type="button"
+          className="cam-source-bar"
+          onClick={onOpenAlternatives}
+          title="Click to switch camera or open Phone Remote"
+        >
+          <span className="cam-source-name">{debug.activeCameraLabel}</span>
+          <span className="cam-source-switch">SWITCH</span>
+        </button>
+      )}
+
       <div className="cam-stage">
         <video
           ref={videoRef}
