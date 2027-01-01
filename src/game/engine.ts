@@ -88,9 +88,9 @@ export class TempleRunEngine {
   private scoreFloat = 0;
   private coins = 0;
   private gemsEarned = 0;
-  private speed = 15.5;
-  private baseStartSpeed = 15.5;
-  private maxSpeed = 31;
+  private speed = 9.8;
+  private baseStartSpeed = 9.8;
+  private maxSpeed = 19.5;
   private jogEnergy = 0;
   private jogMode: 'sprint_boost' | 'pace_control' = 'sprint_boost';
   private sprintCharge = 0; // 0..1 filled by jogging in place!
@@ -396,7 +396,7 @@ export class TempleRunEngine {
       // Fast-fall slam into slide!
       this.velY = Math.min(this.velY, -24);
     }
-    this.slideTimer = 0.78;
+    this.slideTimer = 1.05;
     this.telemetry.slides += 1;
     this.audio.playSlide();
     this.spawnBurst(this.runner.root.position, '#d6b47c', 6);
@@ -422,7 +422,7 @@ export class TempleRunEngine {
   public triggerTurn(dir: 'left' | 'right'): void {
     if (this.phase !== 'playing') return;
     this.queuedTurn = dir;
-    this.queuedTurnTimer = 1.1;
+    this.queuedTurnTimer = 1.5;
 
     // Immediately check if we are already inside or very close to a turn junction
     const seg = this.segments[this.curSegIdx];
@@ -565,7 +565,7 @@ export class TempleRunEngine {
 
   private stepTitleDemo(dt: number): void {
     // Auto-playing scenic Temple Run demo behind the title menu!
-    const demoSpeed = 13.5;
+    const demoSpeed = 9.5;
     const seg = this.segments[this.curSegIdx];
     if (!seg) return;
 
@@ -626,8 +626,8 @@ export class TempleRunEngine {
       this.sprintCharge = Math.max(0, this.sprintCharge - dt * 0.04);
     }
 
-    // Speed ramp with distance + sprint boost
-    const difficulty = Math.min(1, this.distance / 1500);
+    // Gentle speed ramp with distance + sprint boost
+    const difficulty = Math.min(1, this.distance / 2200);
     let targetSpeed = this.baseStartSpeed + difficulty * (this.maxSpeed - this.baseStartSpeed);
     if (this.jogMode === 'pace_control') {
       targetSpeed *= 0.72 + this.jogEnergy * 0.45;
@@ -635,7 +635,7 @@ export class TempleRunEngine {
       targetSpeed *= 1 + this.jogEnergy * 0.14;
     }
     if (this.sprintTimer > 0) {
-      targetSpeed = Math.max(targetSpeed * 1.52, 34);
+      targetSpeed = Math.max(targetSpeed * 1.42, 22);
     }
     this.speed += (targetSpeed - this.speed) * Math.min(1, dt * 4);
 
@@ -700,8 +700,8 @@ export class TempleRunEngine {
     const targetLaneX = this.lane * LANE_WIDTH;
     this.laneX += (targetLaneX - this.laneX) * Math.min(1, dt * 14);
 
-    // Gravity
-    const gravity = 36;
+    // Gravity (smooth jump arc matched to relaxed running pace)
+    const gravity = 32;
     if (!this.isGrounded) {
       this.velY -= gravity * dt;
       this.posY += this.velY * dt;
